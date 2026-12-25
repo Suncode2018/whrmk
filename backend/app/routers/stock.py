@@ -1,9 +1,10 @@
 from datetime import date
 from typing import Annotated, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlmodel import Session, or_, select
 
 from app.core.database import get_session
+from app.core.rate_limit import extract_client_ip
 from app.core.security import get_current_user
 from app.models.entities import (
     Category,
@@ -165,10 +166,13 @@ def get_fefo_suggestions(
 @router.post("/api/stock/transactions", response_model=StockTransactionRead, status_code=201)
 def submit_stock_transaction(
     payload: StockTransactionCreate,
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> StockTransactionRead:
-    return create_stock_transaction(session, payload, current_user)
+    return create_stock_transaction(
+        session, payload, current_user, client_ip=extract_client_ip(request)
+    )
 
 
 @router.get("/api/stock/transactions", response_model=list[StockTransactionRead])

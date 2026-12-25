@@ -1,6 +1,12 @@
 from datetime import date, timedelta
 from sqlmodel import Session, select
 
+from app.core.config import (
+    INITIAL_ADMIN_FULL_NAME,
+    INITIAL_ADMIN_PASSWORD,
+    INITIAL_ADMIN_USERNAME,
+    IS_PRODUCTION,
+)
 from app.core.security import hash_password
 from app.models.entities import (
     Category,
@@ -19,7 +25,26 @@ def seed_initial_data(session: Session) -> None:
     if existing_user:
         return
 
-    # 1. Users (Admin & Staff)
+    if IS_PRODUCTION:
+        # Never seed demo credentials or sample inventory in production.
+        if INITIAL_ADMIN_USERNAME and INITIAL_ADMIN_PASSWORD:
+            if len(INITIAL_ADMIN_PASSWORD) < 12:
+                raise RuntimeError(
+                    "INITIAL_ADMIN_PASSWORD must be at least 12 characters in production."
+                )
+            prod_admin = User(
+                username=INITIAL_ADMIN_USERNAME,
+                password_hash=hash_password(INITIAL_ADMIN_PASSWORD),
+                full_name=INITIAL_ADMIN_FULL_NAME or "ผู้ดูแลระบบหลัก (Admin)",
+                role="admin",
+                is_active=True,
+                token_version=1,
+            )
+            session.add(prod_admin)
+            session.commit()
+        return
+
+    # 1. Users (Admin & Staff — development demo only)
     admin = User(
         username="admin",
         password_hash=hash_password("admin123"),

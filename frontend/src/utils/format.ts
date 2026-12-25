@@ -33,10 +33,19 @@ export function formatDate(dateStr: string | null): string {
   });
 }
 
+export function sanitizeCsvFormula(raw: string): string {
+  // Prevent Excel CSV Formula Injection (=, +, -, @, tab, CR) while keeping real negative numbers like -15 or -12.50
+  if (/^[=+\-@\t\r]/.test(raw) && !/^-\d+(\.\d+)?$/.test(raw)) {
+    return `'${raw}`;
+  }
+  return raw;
+}
+
 export function exportToCsv(filename: string, headers: string[], rows: (string | number | null | undefined)[][]): void {
   const escapeCell = (val: string | number | null | undefined): string => {
-    const str = val === null || val === undefined ? '' : String(val);
-    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    const raw = val === null || val === undefined ? '' : String(val);
+    const str = sanitizeCsvFormula(raw);
+    if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
       return `"${str.replace(/"/g, '""')}"`;
     }
     return str;

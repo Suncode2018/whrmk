@@ -5,8 +5,8 @@ from pydantic import BaseModel, Field
 
 # --- Auth & Users ---
 class LoginRequest(BaseModel):
-    username: str
-    password: str
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
 
 
 class UserRead(BaseModel):
@@ -143,28 +143,28 @@ class CategoryRead(BaseModel):
 # --- Products ---
 class ProductCreate(BaseModel):
     sku: str = Field(min_length=1, max_length=64)
-    barcode: Optional[str] = None
+    barcode: Optional[str] = Field(default=None, max_length=100)
     name: str = Field(min_length=1, max_length=200)
     category_id: Optional[int] = None
     default_supplier_id: Optional[int] = None
-    unit: str = "ชิ้น"
-    cost_price: float = 0.0
-    selling_price: float = 0.0
-    min_stock_level: int = 0
+    unit: str = Field(default="ชิ้น", min_length=1, max_length=32)
+    cost_price: float = Field(default=0.0, ge=0.0, le=100_000_000.0)
+    selling_price: float = Field(default=0.0, ge=0.0, le=100_000_000.0)
+    min_stock_level: int = Field(default=0, ge=0, le=1_000_000)
     track_lot_expiry: bool = False
     is_active: bool = True
 
 
 class ProductUpdate(BaseModel):
-    sku: Optional[str] = None
-    barcode: Optional[str] = None
-    name: Optional[str] = None
+    sku: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    barcode: Optional[str] = Field(default=None, max_length=100)
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     category_id: Optional[int] = None
     default_supplier_id: Optional[int] = None
-    unit: Optional[str] = None
-    cost_price: Optional[float] = None
-    selling_price: Optional[float] = None
-    min_stock_level: Optional[int] = None
+    unit: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    cost_price: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
+    selling_price: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
+    min_stock_level: Optional[int] = Field(default=None, ge=0, le=1_000_000)
     track_lot_expiry: Optional[bool] = None
     is_active: Optional[bool] = None
 
@@ -218,19 +218,19 @@ class StockOperationItemInput(BaseModel):
     product_id: int
     from_location_id: Optional[int] = None
     to_location_id: Optional[int] = None
-    lot_number: Optional[str] = "-"
+    lot_number: Optional[str] = Field(default="-", max_length=80)
     expiry_date: Optional[date] = None
-    quantity: int = 0
-    counted_quantity: Optional[int] = None  # Used for ADJUSTMENT when specifying actual count
-    unit_cost: Optional[float] = None
+    quantity: int = Field(default=0, ge=-1_000_000, le=1_000_000)
+    counted_quantity: Optional[int] = Field(default=None, ge=0, le=1_000_000)
+    unit_cost: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
 
 
 class StockTransactionCreate(BaseModel):
-    tx_type: str  # INBOUND | OUTBOUND | TRANSFER | ADJUSTMENT
+    tx_type: str = Field(max_length=20)  # INBOUND | OUTBOUND | TRANSFER | ADJUSTMENT
     supplier_id: Optional[int] = None
-    reference_no: Optional[str] = None
-    note: Optional[str] = None
-    items: list[StockOperationItemInput]
+    reference_no: Optional[str] = Field(default=None, max_length=80)
+    note: Optional[str] = Field(default=None, max_length=500)
+    items: list[StockOperationItemInput] = Field(min_length=1, max_length=200)
 
 
 class StockTransactionItemRead(BaseModel):

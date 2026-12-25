@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 from typing import Optional
-from sqlalchemy import UniqueConstraint
+from sqlalchemy import CheckConstraint, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 
@@ -17,6 +17,7 @@ class User(SQLModel, table=True):
     full_name: str = Field(max_length=120)
     role: str = Field(default="staff", max_length=20)  # "admin" | "staff"
     is_active: bool = Field(default=True)
+    token_version: int = Field(default=1)
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -88,6 +89,9 @@ class Product(SQLModel, table=True):
 
 class StockBalance(SQLModel, table=True):
     __tablename__ = "stock_balances"
+    __table_args__ = (
+        CheckConstraint("quantity >= 0", name="ck_stock_balance_non_negative"),
+    )
 
     id: Optional[int] = Field(default=None, primary_key=True)
     product_id: int = Field(foreign_key="products.id", index=True)

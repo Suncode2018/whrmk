@@ -1,5 +1,5 @@
 from collections.abc import Generator
-from sqlalchemy import event
+from sqlalchemy import event, inspect, text
 from sqlmodel import Session, SQLModel, create_engine
 from app.core.config import DATABASE_URL
 
@@ -16,8 +16,23 @@ if is_sqlite:
         cursor.close()
 
 
+def _ensure_additive_migrations() -> None:
+    """Safely add newly introduced columns on existing databases without data loss."""
+    inspector = inspect(engine)
+    if "users" in inspector.get_table_names():
+        columns = {col["name"] for col in inspector.get_columns("users")}
+        if "token_version" not in columns:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1"
+                    )
+                )
+
+
 def init_db() -> None:
     SQLModel.metadata.create_all(engine)
+    _ensure_additive_migrations()
 
 
 def get_session() -> Generator[Session, None, None]:

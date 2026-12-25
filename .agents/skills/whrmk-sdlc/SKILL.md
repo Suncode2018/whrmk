@@ -21,6 +21,7 @@ Skill นี้เป็นคู่มือปฏิบัติการห�
 | **1. ออกแบบ & สถาปัตยกรรม** | วางแผนโมดูลใหม่ เพิ่มตารางฐานข้อมูล ปรับสิทธิ์ผู้ใช้ หรือออกแบบหน้าจอสไตล์ Open WebUI | [design-architecture.md](./references/design-architecture.md) |
 | **2. ลงมือพัฒนาโค้ด** | เขียน/แก้ไขโค้ด FastAPI (`backend/`) หรือ React + Tailwind (`frontend/`) และการจัดการแพ็กเกจ | [development-standards.md](./references/development-standards.md) |
 | **3. ทดสอบ & เตรียม Release** | รันตรวจสอบความถูกต้องก่อนส่งมอบ ย้ายจาก SQLite ไป PostgreSQL หรือตั้งค่า Docker / Cloud | [testing-release.md](./references/testing-release.md) |
+| **4. ความปลอดภัยขึ้นเว็บจริง** | ตั้งค่าความปลอดภัยสำหรับ `www.whrmk.co.th` & `แวร์เฮาส์รวยมั่งคั่ง.ธุรกิจ.ไทย` (Punycode, SSL, CORS, Auth, Rate Limit, OWASP) | [../whrmk-security/SKILL.md](../whrmk-security/SKILL.md) |
 
 *(สำหรับนักพัฒนาที่เป็นมนุษย์ ดูตัวอย่างการสั่งงาน Agent ได้ที่ [USAGE.md](./USAGE.md))*
 

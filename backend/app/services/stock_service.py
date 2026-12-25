@@ -3,6 +3,8 @@ from typing import Optional
 from fastapi import HTTPException, status
 from sqlmodel import Session, select
 
+from app.core.audit import log_security_event
+from app.core.database import is_sqlite
 from app.models.entities import (
     Location,
     Product,
@@ -51,6 +53,23 @@ def generate_doc_no(session: Session, tx_type: str) -> str:
     return f"{base}{seq:04d}"
 
 
+def _select_balance(
+    session: Session,
+    product_id: int,
+    location_id: int,
+    lot_number: str,
+    lock: bool = True,
+) -> Optional[StockBalance]:
+    stmt = select(StockBalance).where(
+        StockBalance.product_id == product_id,
+        StockBalance.location_id == location_id,
+        StockBalance.lot_number == lot_number,
+    )
+    if lock and not is_sqlite:
+        stmt = stmt.with_for_update()
+    return session.exec(stmt).first()
+
+
 def _get_or_create_balance(
     session: Session,
     product_id: int,
@@ -58,13 +77,9 @@ def _get_or_create_balance(
     lot_number: str,
     expiry_date: Optional[date],
 ) -> StockBalance:
-    balance = session.exec(
-        select(StockBalance).where(
-            StockBalance.product_id == product_id,
-            StockBalance.location_id == location_id,
-            StockBalance.lot_number == lot_number,
-        )
-    ).first()
+    balance = _select_balance(
+        session, product_id, location_id, lot_number, lock=True
+    )
     if not balance:
         balance = StockBalance(
             product_id=product_id,
@@ -81,7 +96,10 @@ def _get_or_create_balance(
 
 
 def create_stock_transaction(
-    session: Session, payload: StockTransactionCreate, current_user: User
+    session: Session,
+    payload: StockTransactionCreate,
+    current_user: User,
+    client_ip: str = "internal",
 ) -> StockTransactionRead:
     tx_type = payload.tx_type.upper().strip()
     if tx_type not in PREFIX_MAP:
@@ -183,13 +201,13 @@ def create_stock_transaction(
                     status_code=400,
                     detail=f"รายการที่ {idx} ({product.sku}): จำนวนเบิกออกต้องมากกว่า 0",
                 )
-            balance = session.exec(
-                select(StockBalance).where(
-                    StockBalance.product_id == product.id,
-                    StockBalance.location_id == item.from_location_id,
-                    StockBalance.lot_number == lot_no,
-                )
-            ).first()
+            balance = _select_balance(
+                session,
+                product.id,  # type: ignore[arg-type]
+                item.from_location_id,
+                lot_no,
+                lock=True,
+            )
             available = balance.quantity if balance else 0
             if not balance or available < item.quantity:
                 raise HTTPException(
@@ -227,13 +245,13 @@ def create_stock_transaction(
                     status_code=400,
                     detail=f"รายการที่ {idx} ({product.sku}): จำนวนโอนย้ายต้องมากกว่า 0",
                 )
-            src_balance = session.exec(
-                select(StockBalance).where(
-                    StockBalance.product_id == product.id,
-                    StockBalance.location_id == item.from_location_id,
-                    StockBalance.lot_number == lot_no,
-                )
-            ).first()
+            src_balance = _select_balance(
+                session,
+                product.id,  # type: ignore[arg-type]
+                item.from_location_id,
+                lot_no,
+                lock=True,
+            )
             available = src_balance.quantity if src_balance else 0
             if not src_balance or available < item.quantity:
                 raise HTTPException(
@@ -324,6 +342,14 @@ def create_stock_transaction(
 
     session.commit()
     session.refresh(tx)
+    if tx_type == "ADJUSTMENT":
+        log_security_event(
+            "STOCK_ADJUSTMENT",
+            actor=current_user.username,
+            client_ip=client_ip,
+            target=tx.doc_no,
+            detail=f"items={len(payload.items)}",
+        )
     return format_transaction_read(session, tx)
 
 

@@ -5,10 +5,11 @@ import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 
 export const LoginPage: React.FC = () => {
+  const isProd = import.meta.env.PROD;
   const { user, login } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin123');
+  const [username, setUsername] = useState(isProd ? '' : 'admin');
+  const [password, setPassword] = useState(isProd ? '' : 'admin123');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -110,34 +111,36 @@ export const LoginPage: React.FC = () => {
             {submitting ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบ'}
           </button>
 
-          {/* Quick Demo Account Pills */}
-          <div className="pt-3 border-t border-neutral-200/70 dark:border-white/[0.07]">
-            <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mb-2 text-center">
-              บัญชีทดสอบเริ่มต้น (คลิกเพื่อเลือก)
+          {/* Quick Demo Account Pills — Development Mode Only */}
+          {!isProd && (
+            <div className="pt-3 border-t border-neutral-200/70 dark:border-white/[0.07]">
+              <div className="text-[11px] text-neutral-400 dark:text-neutral-500 mb-2 text-center">
+                บัญชีทดสอบเริ่มต้น (คลิกเพื่อเลือก)
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUsername('admin');
+                    setPassword('admin123');
+                  }}
+                  className="rounded-xl px-2.5 py-1.5 text-xs bg-neutral-100 hover:bg-neutral-200/70 dark:bg-[#212121] dark:hover:bg-[#2a2a2a] text-neutral-700 dark:text-neutral-300 transition-colors font-mono"
+                >
+                  admin / admin123
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUsername('staff');
+                    setPassword('staff123');
+                  }}
+                  className="rounded-xl px-2.5 py-1.5 text-xs bg-neutral-100 hover:bg-neutral-200/70 dark:bg-[#212121] dark:hover:bg-[#2a2a2a] text-neutral-700 dark:text-neutral-300 transition-colors font-mono"
+                >
+                  staff / staff123
+                </button>
+              </div>
             </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setUsername('admin');
-                  setPassword('admin123');
-                }}
-                className="rounded-xl px-2.5 py-1.5 text-xs bg-neutral-100 hover:bg-neutral-200/70 dark:bg-[#212121] dark:hover:bg-[#2a2a2a] text-neutral-700 dark:text-neutral-300 transition-colors font-mono"
-              >
-                admin / admin123
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setUsername('staff');
-                  setPassword('staff123');
-                }}
-                className="rounded-xl px-2.5 py-1.5 text-xs bg-neutral-100 hover:bg-neutral-200/70 dark:bg-[#212121] dark:hover:bg-[#2a2a2a] text-neutral-700 dark:text-neutral-300 transition-colors font-mono"
-              >
-                staff / staff123
-              </button>
-            </div>
-          </div>
+          )}
         </form>
       </div>
 
