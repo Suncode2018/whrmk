@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    @apply border-neutral-200/80 dark:border-white/[0.08];
+  }
+
+  body {
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+}
+
+@layer components {
+  /* Open WebUI signature surfaces & controls */
+  .owui-card {
+    @apply rounded-2xl bg-white dark:bg-[#212121] border border-neutral-200/80 dark:border-white/[0.07] shadow-sm dark:shadow-none;
+  }
+
+  .owui-pill-input {
+    @apply w-full rounded-2xl bg-neutral-100/90 dark:bg-[#212121] border border-neutral-200/80 dark:border-white/[0.08] px-4 py-2.5 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:border-neutral-400 dark:focus:border-white/25 transition-colors;
+  }
+
+  .owui-input {
+    @apply w-full rounded-xl bg-neutral-50 dark:bg-[#171717] border border-neutral-200 dark:border-white/10 px-3.5 py-2 text-sm text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:border-neutral-400 dark:focus:border-white/30 transition-colors;
+  }
+
+  .owui-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-900 text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+
+  .owui-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-neutral-100 text-neutral-800 hover:bg-neutral-200/80 dark:bg-[#262626] dark:text-neutral-200 dark:hover:bg-[#303030] border border-neutral-200/70 dark:border-white/[0.08] px-3.5 py-2 text-sm font-medium transition-colors disabled:opacity-50;
+  }
+
+  .owui-btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:text-neutral-100 dark:hover:bg-white/[0.06] px-3 py-1.5 text-sm transition-colors;
+  }
+
+  .owui-table-th {
+    @apply px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-neutral-500 dark:text-neutral-400 bg-neutral-50/80 dark:bg-[#1b1b1b] border-b border-neutral-200/80 dark:border-white/[0.07];
+  }
+
+  .owui-table-td {
+    @apply px-4 py-3 text-sm text-neutral-800 dark:text-neutral-200 border-b border-neutral-100 dark:border-white/[0.05];
+  }
+}
+
+/* Open WebUI minimal scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(150, 150, 150, 0.25);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(150, 150, 150, 0.45);
+}
