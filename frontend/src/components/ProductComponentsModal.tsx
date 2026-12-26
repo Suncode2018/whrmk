@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link2, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import type { ItemType, Product, ProductComponent } from '../types';
-import { formatNumber, formatPackBreakdown } from '../utils/format';
+import { formatItemTypeLabel, formatNumber, formatPackBreakdown } from '../utils/format';
 import { Modal } from './Modal';
 
 const TYPE_CLS: Record<ItemType, string> = {
@@ -88,6 +88,7 @@ export const ProductComponentsModal: React.FC<ProductComponentsModalProps> = ({
   const invalidateAll = () => {
     void qc.invalidateQueries({ queryKey: ['product-components', fgProduct?.id] });
     void qc.invalidateQueries({ queryKey: ['product-components-suggest', fgProduct?.id] });
+    void qc.invalidateQueries({ queryKey: ['product-components-tree'] });
     void qc.invalidateQueries({ queryKey: ['products'] });
   };
 
@@ -166,7 +167,7 @@ export const ProductComponentsModal: React.FC<ProductComponentsModalProps> = ({
     <Modal
       open={open}
       onClose={onClose}
-      title="ผูกส่วนประกอบ FG ↔ PKG / RM"
+      title="ผูกส่วนประกอบ FG ↔ PK / RM"
       subtitle={`${fgProduct.sku} · ${displayTitle}`}
       maxWidth="max-w-3xl"
       footer={
@@ -192,7 +193,7 @@ export const ProductComponentsModal: React.FC<ProductComponentsModalProps> = ({
           <div className="rounded-xl bg-neutral-50 dark:bg-[#171717] border border-neutral-200/70 dark:border-white/[0.07] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                เพิ่มรายการ PKG / RM / BULK / SEMI ที่ใช้ร่วมกับ FG นี้
+                เพิ่มรายการ PK / RM / BULK / SEMI ที่ใช้ร่วมกับ FG นี้
               </div>
               <button
                 type="button"
@@ -215,7 +216,7 @@ export const ProductComponentsModal: React.FC<ProductComponentsModalProps> = ({
                   type="text"
                   value={searchQ}
                   onChange={(e) => setSearchQ(e.target.value)}
-                  placeholder="พิมพ์รหัส SKU / รหัสรอง / ชื่อ PKG หรือ RM..."
+                  placeholder="พิมพ์รหัส SKU / รหัสรอง / ชื่อ PK หรือ RM..."
                   className="owui-input pl-9"
                 />
               </div>
@@ -250,7 +251,7 @@ export const ProductComponentsModal: React.FC<ProductComponentsModalProps> = ({
                   <div className="p-3 text-center text-xs text-neutral-500">กำลังค้นหา...</div>
                 ) : filteredSearch.length === 0 ? (
                   <div className="p-3 text-center text-xs text-neutral-500">
-                    ไม่พบ PKG / RM ที่ยังไม่ได้ผูก
+                    ไม่พบ PK / RM ที่ยังไม่ได้ผูก
                   </div>
                 ) : (
                   filteredSearch.map((p) => (
@@ -266,7 +267,7 @@ export const ProductComponentsModal: React.FC<ProductComponentsModalProps> = ({
                           <span
                             className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${TYPE_CLS[p.item_type]}`}
                           >
-                            {p.item_type}
+                            {formatItemTypeLabel(p.item_type)}
                           </span>
                         </div>
                         <div className="text-neutral-500 truncate">
@@ -339,7 +340,7 @@ export const ProductComponentsModal: React.FC<ProductComponentsModalProps> = ({
                         <span
                           className={`px-1.5 py-0.5 rounded text-[10px] font-mono shrink-0 ${TYPE_CLS[p.item_type]}`}
                         >
-                          {p.item_type}
+                          {formatItemTypeLabel(p.item_type)}
                         </span>
                         <span className="font-mono shrink-0">{p.sku}</span>
                         <span className="text-neutral-500 truncate flex-1">{p.name}</span>
@@ -363,7 +364,7 @@ export const ProductComponentsModal: React.FC<ProductComponentsModalProps> = ({
             </div>
           ) : components.length === 0 ? (
             <div className="p-8 text-center text-xs text-neutral-500">
-              ยังไม่ได้ผูก PKG / RM กับสินค้า FG นี้
+              ยังไม่ได้ผูก PK / RM กับสินค้า FG นี้
               {!canCreate && (
                 <div className="mt-1 text-[11px] text-neutral-400">
                   (Admin สามารถเปิดสิทธิ์ตั้งค่าสูตร FG ให้บัญชีนี้ได้ที่เมนู ผู้ใช้งาน)
@@ -404,7 +405,7 @@ export const ProductComponentsModal: React.FC<ProductComponentsModalProps> = ({
                             <span
                               className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${TYPE_CLS[c.component_item_type]}`}
                             >
-                              {c.component_item_type}
+                              {formatItemTypeLabel(c.component_item_type)}
                             </span>
                           </div>
                         </td>

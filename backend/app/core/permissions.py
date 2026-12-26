@@ -12,7 +12,7 @@ PermissionAction = Literal["read", "create", "update"]
 MENU_DEFINITIONS: list[dict[str, Any]] = [
     {
         "key": "dashboard",
-        "label": "ภาพรวม",
+        "label": "เมนู",
         "group": "งานคลัง",
         "supports_create": False,
         "supports_update": False,
@@ -21,23 +21,87 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
     {
         "key": "orders",
         "label": "งานค้างส่ง",
-        "group": "งานคลัง",
+        "group": "รายงาน",
         "supports_create": True,
         "supports_update": True,
         "admin_only": False,
     },
     {
-        "key": "operations",
-        "label": "รับเข้า-เบิกออก",
+        "key": "receiving",
+        "label": "รับเข้า",
         "group": "งานคลัง",
         "supports_create": True,
         "supports_update": False,
         "admin_only": False,
     },
     {
+        "key": "putaway",
+        "label": "จัดเก็บ",
+        "group": "งานคลัง",
+        "supports_create": True,
+        "supports_update": False,
+        "admin_only": False,
+    },
+    {
+        "key": "production_issue",
+        "label": "เบิกผลิต",
+        "group": "งานคลัง",
+        "supports_create": True,
+        "supports_update": False,
+        "admin_only": False,
+    },
+    {
+        "key": "outsource_issue",
+        "label": "เบิกจ้างผลิต",
+        "group": "งานคลัง",
+        "supports_create": True,
+        "supports_update": False,
+        "admin_only": False,
+    },
+    {
+        "key": "dispatch",
+        "label": "จัดส่ง",
+        "group": "งานคลัง",
+        "supports_create": True,
+        "supports_update": False,
+        "admin_only": False,
+    },
+    {
+        "key": "transfer",
+        "label": "โอนย้าย",
+        "group": "งานคลัง",
+        "supports_create": True,
+        "supports_update": False,
+        "admin_only": False,
+    },
+    {
+        "key": "returns",
+        "label": "รับคืน / กักกัน",
+        "group": "งานคลัง",
+        "supports_create": True,
+        "supports_update": False,
+        "admin_only": False,
+    },
+    {
+        "key": "cycle_count",
+        "label": "นับสต็อก / ปรับยอด",
+        "group": "งานคลัง",
+        "supports_create": True,
+        "supports_update": False,
+        "admin_only": True,
+    },
+    {
+        "key": "summary",
+        "label": "สรุปสถานะคลัง",
+        "group": "รายงาน",
+        "supports_create": False,
+        "supports_update": False,
+        "admin_only": False,
+    },
+    {
         "key": "inventory",
         "label": "ยอดสต็อก",
-        "group": "งานคลัง",
+        "group": "รายงาน",
         "supports_create": False,
         "supports_update": False,
         "admin_only": False,
@@ -45,7 +109,7 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
     {
         "key": "ledger",
         "label": "ประวัติสต็อก",
-        "group": "งานคลัง",
+        "group": "รายงาน",
         "supports_create": False,
         "supports_update": False,
         "admin_only": False,
@@ -61,6 +125,14 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
     {
         "key": "product_config",
         "label": "ตั้งค่าสูตร FG & หน่วยบรรจุ",
+        "group": "ข้อมูลหลัก",
+        "supports_create": True,
+        "supports_update": True,
+        "admin_only": False,
+    },
+    {
+        "key": "product_images",
+        "label": "รูปภาพสินค้า",
         "group": "ข้อมูลหลัก",
         "supports_create": True,
         "supports_update": True,
@@ -100,17 +172,36 @@ MENU_DEFINITIONS: list[dict[str, Any]] = [
     },
 ]
 
+OPERATION_MENU_KEYS: tuple[str, ...] = (
+    "receiving",
+    "putaway",
+    "production_issue",
+    "outsource_issue",
+    "dispatch",
+    "transfer",
+    "returns",
+    "cycle_count",
+)
+
 MENU_META_MAP: dict[str, dict[str, Any]] = {m["key"]: m for m in MENU_DEFINITIONS}
 
 DEFAULT_STAFF_PERMISSIONS: dict[str, dict[str, bool]] = {
     "dashboard": {"read": True, "create": False, "update": False},
     "orders": {"read": True, "create": False, "update": True},
-    "operations": {"read": True, "create": True, "update": False},
+    "receiving": {"read": True, "create": True, "update": False},
+    "putaway": {"read": True, "create": True, "update": False},
+    "production_issue": {"read": True, "create": True, "update": False},
+    "outsource_issue": {"read": True, "create": True, "update": False},
+    "dispatch": {"read": True, "create": True, "update": False},
+    "transfer": {"read": True, "create": True, "update": False},
+    "returns": {"read": True, "create": True, "update": False},
+    "summary": {"read": True, "create": False, "update": False},
     "inventory": {"read": True, "create": False, "update": False},
     "ledger": {"read": True, "create": False, "update": False},
     "clients": {"read": True, "create": False, "update": False},
     "products": {"read": True, "create": False, "update": False},
     "product_config": {"read": True, "create": False, "update": False},
+    "product_images": {"read": True, "create": False, "update": False},
     "warehouses": {"read": True, "create": False, "update": False},
     "suppliers": {"read": True, "create": False, "update": False},
 }
@@ -259,6 +350,17 @@ def _has_permission(
     if action == "update":
         return bool(row.can_update and meta["supports_update"])
     return False
+
+
+def has_any_permission(
+    session: Session,
+    user: User,
+    menu_keys: tuple[str, ...],
+    action: PermissionAction = "read",
+) -> bool:
+    if user.role == "admin":
+        return True
+    return any(_has_permission(session, user, key, action) for key in menu_keys)
 
 
 ACTION_LABELS = {

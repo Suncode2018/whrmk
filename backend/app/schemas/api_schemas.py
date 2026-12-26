@@ -244,6 +244,10 @@ class ProductCreate(BaseModel):
     boxes_per_carton: Optional[int] = Field(default=None, ge=1, le=100_000)
     box_unit_name: str = Field(default="กล่อง", min_length=1, max_length=32)
     carton_unit_name: str = Field(default="ลัง", min_length=1, max_length=32)
+    cartons_per_pallet: Optional[int] = Field(default=None, ge=1, le=100_000)
+    pallet_ti: Optional[int] = Field(default=None, ge=1, le=10_000)
+    pallet_hi: Optional[int] = Field(default=None, ge=1, le=1_000)
+    pallet_unit_name: str = Field(default="เลท", min_length=1, max_length=32)
     image_url: Optional[str] = Field(default=None, max_length=255)
     unit: str = Field(default="ชิ้น", min_length=1, max_length=32)
     cost_price: float = Field(default=0.0, ge=0.0, le=100_000_000.0)
@@ -271,6 +275,10 @@ class ProductUpdate(BaseModel):
     boxes_per_carton: Optional[int] = Field(default=None, ge=1, le=100_000)
     box_unit_name: Optional[str] = Field(default=None, min_length=1, max_length=32)
     carton_unit_name: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    cartons_per_pallet: Optional[int] = Field(default=None, ge=1, le=100_000)
+    pallet_ti: Optional[int] = Field(default=None, ge=1, le=10_000)
+    pallet_hi: Optional[int] = Field(default=None, ge=1, le=1_000)
+    pallet_unit_name: Optional[str] = Field(default=None, min_length=1, max_length=32)
     image_url: Optional[str] = Field(default=None, max_length=255)
     unit: Optional[str] = Field(default=None, min_length=1, max_length=32)
     cost_price: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
@@ -304,7 +312,13 @@ class ProductRead(BaseModel):
     boxes_per_carton: Optional[int] = None
     box_unit_name: str = "กล่อง"
     carton_unit_name: str = "ลัง"
+    cartons_per_pallet: Optional[int] = None
+    pallet_ti: Optional[int] = None
+    pallet_hi: Optional[int] = None
+    pallet_unit_name: str = "เลท"
     image_url: Optional[str] = None
+    thumb_url: Optional[str] = None
+    image_count: int = 0
     unit: str
     cost_price: float
     selling_price: float
@@ -315,6 +329,77 @@ class ProductRead(BaseModel):
     is_low_stock: bool = False
     component_count: int = 0
     linked_from_skus: list[str] = Field(default_factory=list)
+    component_type_counts: dict[str, int] = Field(default_factory=dict)
+    used_in_fg_skus: list[str] = Field(default_factory=list)
+    active_lot_count: int = 0
+
+
+class ProductTreeChildRead(BaseModel):
+    link_id: int
+    fg_product_id: int
+    qty_per_fg: float
+    note: Optional[str] = None
+    product: ProductRead
+
+
+class ProductImageRead(BaseModel):
+    id: int
+    product_id: int
+    url: str
+    thumb_url: str
+    tag: str
+    caption: Optional[str] = None
+    is_primary: bool
+    sort_order: int
+    file_size: int
+    width: int
+    height: int
+    uploaded_by: Optional[int] = None
+    created_at: datetime
+
+
+class ProductImageUpdate(BaseModel):
+    tag: Optional[str] = Field(default=None, max_length=32)
+    caption: Optional[str] = Field(default=None, max_length=120)
+    is_primary: Optional[bool] = None
+    sort_order: Optional[int] = Field(default=None, ge=0, le=999)
+
+
+class LotImageRead(BaseModel):
+    id: int
+    product_id: int
+    lot_number: str
+    url: str
+    thumb_url: str
+    tag: str
+    caption: Optional[str] = None
+    file_size: int
+    width: int
+    height: int
+    uploaded_by: Optional[int] = None
+    created_at: datetime
+
+
+class LotQueueItemRead(BaseModel):
+    balance_id: int
+    product_id: int
+    location_id: int
+    warehouse_id: int
+    warehouse_code: str
+    warehouse_name: str
+    zone: str
+    bin_code: str
+    lot_number: str
+    mfg_date: Optional[date] = None
+    expiry_date: Optional[date] = None
+    received_at: Optional[datetime] = None
+    updated_at: datetime
+    quantity: float
+    days_until_expiry: Optional[int] = None
+    expiry_status: str  # NORMAL | NEAR_EXPIRY | EXPIRED | NO_EXPIRY
+    queue_rank: Optional[int] = None
+    is_pickable: bool = True
+    images: list[LotImageRead] = Field(default_factory=list)
 
 
 # --- Stock Balances & Transactions ---
@@ -334,6 +419,10 @@ class StockBalanceRead(BaseModel):
     boxes_per_carton: Optional[int] = None
     box_unit_name: str = "กล่อง"
     carton_unit_name: str = "ลัง"
+    cartons_per_pallet: Optional[int] = None
+    pallet_ti: Optional[int] = None
+    pallet_hi: Optional[int] = None
+    pallet_unit_name: str = "เลท"
     image_url: Optional[str] = None
     unit: str
     cost_price: float
@@ -346,7 +435,9 @@ class StockBalanceRead(BaseModel):
     zone: str
     bin_code: str
     lot_number: str
+    mfg_date: Optional[date] = None
     expiry_date: Optional[date]
+    received_at: Optional[datetime] = None
     quantity: float
     days_until_expiry: Optional[int]
     expiry_status: str  # NORMAL | NEAR_EXPIRY | EXPIRED | NO_EXPIRY
@@ -358,6 +449,7 @@ class StockOperationItemInput(BaseModel):
     from_location_id: Optional[int] = None
     to_location_id: Optional[int] = None
     lot_number: Optional[str] = Field(default="-", max_length=80)
+    mfg_date: Optional[date] = None
     expiry_date: Optional[date] = None
     quantity: float = Field(default=0.0, ge=-100_000_000.0, le=100_000_000.0)
     counted_quantity: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
@@ -387,7 +479,9 @@ class StockTransactionItemRead(BaseModel):
     to_location_id: Optional[int]
     to_location_label: Optional[str] = None
     lot_number: str
+    mfg_date: Optional[date] = None
     expiry_date: Optional[date]
+    received_at: Optional[datetime] = None
     quantity: float
     unit_cost: float
     input_qty: Optional[float] = None
@@ -564,6 +658,10 @@ class ProductComponentRead(BaseModel):
     component_box_unit_name: str = "กล่อง"
     component_boxes_per_carton: Optional[int] = None
     component_carton_unit_name: str = "ลัง"
+    component_cartons_per_pallet: Optional[int] = None
+    component_pallet_ti: Optional[int] = None
+    component_pallet_hi: Optional[int] = None
+    component_pallet_unit_name: str = "เลท"
     qty_per_fg: float
     note: Optional[str] = None
     updated_at: datetime
@@ -574,3 +672,7 @@ class ProductPackagingUpdate(BaseModel):
     units_per_box: Optional[int] = Field(default=None, ge=1, le=100_000)
     carton_unit_name: Optional[str] = Field(default=None, min_length=1, max_length=32)
     boxes_per_carton: Optional[int] = Field(default=None, ge=1, le=100_000)
+    cartons_per_pallet: Optional[int] = Field(default=None, ge=1, le=100_000)
+    pallet_ti: Optional[int] = Field(default=None, ge=1, le=10_000)
+    pallet_hi: Optional[int] = Field(default=None, ge=1, le=1_000)
+    pallet_unit_name: Optional[str] = Field(default=None, min_length=1, max_length=32)

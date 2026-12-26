@@ -4,7 +4,7 @@ from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.database import get_session
-from app.core.permissions import require_any_read, require_permission
+from app.core.permissions import OPERATION_MENU_KEYS, require_any_read, require_permission
 from app.models.entities import Location, StockBalance, User, Warehouse
 from app.schemas.api_schemas import (
     LocationCreate,
@@ -21,7 +21,7 @@ router = APIRouter(tags=["Warehouses & Locations"])
 @router.get("/api/warehouses", response_model=list[WarehouseRead])
 def list_warehouses(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(require_any_read("warehouses", "operations", "inventory", "products"))],
+    _user: Annotated[User, Depends(require_any_read("warehouses", "inventory", "products", *OPERATION_MENU_KEYS))],
     active_only: bool = Query(default=False),
 ) -> list[WarehouseRead]:
     stmt = select(Warehouse).order_by(Warehouse.id)
@@ -159,7 +159,7 @@ def _zone_sort_rank(zone: str) -> int:
 @router.get("/api/locations", response_model=list[LocationRead])
 def list_locations(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(require_any_read("warehouses", "operations", "inventory", "products"))],
+    _user: Annotated[User, Depends(require_any_read("warehouses", "inventory", "products", *OPERATION_MENU_KEYS))],
     warehouse_id: Optional[int] = Query(default=None),
     active_only: bool = Query(default=False),
 ) -> list[LocationRead]:

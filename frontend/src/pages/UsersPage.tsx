@@ -20,7 +20,14 @@ const PRESETS: Record<string, { label: string; perms: PermMap }> = {
     label: 'เจ้าหน้าที่คลัง',
     perms: {
       dashboard: { read: true, create: false, update: false },
-      operations: { read: true, create: true, update: false },
+      receiving: { read: true, create: true, update: false },
+      putaway: { read: true, create: true, update: false },
+      production_issue: { read: true, create: true, update: false },
+      outsource_issue: { read: true, create: true, update: false },
+      dispatch: { read: true, create: true, update: false },
+      transfer: { read: true, create: true, update: false },
+      returns: { read: true, create: true, update: false },
+      summary: { read: true, create: false, update: false },
       inventory: { read: true, create: false, update: false },
       ledger: { read: true, create: false, update: false },
       products: { read: true, create: false, update: false },
@@ -32,6 +39,7 @@ const PRESETS: Record<string, { label: string; perms: PermMap }> = {
     label: 'ฝ่ายผลิต / ติดตามงาน',
     perms: {
       dashboard: { read: true, create: false, update: false },
+      summary: { read: true, create: false, update: false },
       orders: { read: true, create: false, update: true },
       clients: { read: true, create: false, update: false },
       products: { read: true, create: false, update: false },
@@ -42,6 +50,7 @@ const PRESETS: Record<string, { label: string; perms: PermMap }> = {
     label: 'ดูอย่างเดียว',
     perms: {
       dashboard: { read: true, create: false, update: false },
+      summary: { read: true, create: false, update: false },
       orders: { read: true, create: false, update: false },
       inventory: { read: true, create: false, update: false },
       ledger: { read: true, create: false, update: false },

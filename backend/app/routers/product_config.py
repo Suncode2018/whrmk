@@ -1,22 +1,27 @@
 import re
 from datetime import datetime, timezone
 from typing import Annotated
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.audit import log_security_event
 from app.core.database import get_session
-from app.core.permissions import require_any_read, require_permission
+from app.core.permissions import OPERATION_MENU_KEYS, require_any_read, require_permission
 from app.core.rate_limit import extract_client_ip
 from app.models.entities import Product, ProductComponent, StockBalance, User
-from app.routers.products import build_product_read, build_products_read
+from app.routers.products import (
+    build_product_read,
+    build_products_read,
+    validate_packaging_hierarchy,
+)
 from app.schemas.api_schemas import (
     ProductComponentBatchCreate,
     ProductComponentRead,
     ProductComponentUpdate,
     ProductPackagingUpdate,
     ProductRead,
+    ProductTreeChildRead,
 )
 
 router = APIRouter(tags=["Product Components & Packaging"])
@@ -87,6 +92,10 @@ def _build_component_reads(
                 component_box_unit_name=comp.box_unit_name or "กล่อง",
                 component_boxes_per_carton=comp.boxes_per_carton,
                 component_carton_unit_name=comp.carton_unit_name or "ลัง",
+                component_cartons_per_pallet=comp.cartons_per_pallet,
+                component_pallet_ti=comp.pallet_ti,
+                component_pallet_hi=comp.pallet_hi,
+                component_pallet_unit_name=comp.pallet_unit_name or "เลท",
                 qty_per_fg=ln.qty_per_fg,
                 note=ln.note,
                 updated_at=ln.updated_at,
@@ -107,6 +116,82 @@ def _extract_tokens(text_parts: list[str | None]) -> list[str]:
         seen.add(tok)
         tokens.append(tok)
     return tokens
+
+
+@router.get(
+    "/api/products/components/tree",
+    response_model=dict[str, list[ProductTreeChildRead]],
+)
+def get_product_components_tree(
+    session: Annotated[Session, Depends(get_session)],
+    _user: Annotated[
+        User,
+        Depends(
+            require_any_read(
+                "product_config", "products", "inventory", "orders", *OPERATION_MENU_KEYS
+            )
+        ),
+    ],
+    fg_ids: str = Query(..., max_length=400),
+) -> dict[str, list[ProductTreeChildRead]]:
+    parsed_ids: list[int] = []
+    seen_ids: set[int] = set()
+    for raw in fg_ids.split(","):
+        tok = raw.strip()
+        if not tok.isdigit():
+            continue
+        val = int(tok)
+        if val > 0 and val not in seen_ids:
+            seen_ids.add(val)
+            parsed_ids.append(val)
+            if len(parsed_ids) >= 60:
+                break
+
+    if not parsed_ids:
+        return {}
+
+    links = list(
+        session.exec(
+            select(ProductComponent).where(
+                ProductComponent.fg_product_id.in_(parsed_ids)  # type: ignore[union-attr]
+            )
+        ).all()
+    )
+    if not links:
+        return {str(fid): [] for fid in parsed_ids}
+
+    comp_ids = list({int(ln.component_product_id) for ln in links})
+    comp_products = list(
+        session.exec(
+            select(Product).where(Product.id.in_(comp_ids))  # type: ignore[union-attr]
+        ).all()
+    )
+    comp_reads = build_products_read(session, comp_products)
+    comp_read_map = {cr.id: cr for cr in comp_reads}
+
+    grouped: dict[str, list[ProductTreeChildRead]] = {str(fid): [] for fid in parsed_ids}
+    for ln in links:
+        comp_read = comp_read_map.get(int(ln.component_product_id))
+        if not comp_read or ln.id is None:
+            continue
+        grouped.setdefault(str(ln.fg_product_id), []).append(
+            ProductTreeChildRead(
+                link_id=int(ln.id),
+                fg_product_id=int(ln.fg_product_id),
+                qty_per_fg=ln.qty_per_fg,
+                note=ln.note,
+                product=comp_read,
+            )
+        )
+
+    for lst in grouped.values():
+        lst.sort(
+            key=lambda item: (
+                _TYPE_ORDER.get(item.product.item_type or "PKG", 9),
+                (item.product.sku or "").lower(),
+            )
+        )
+    return grouped
 
 
 @router.get(
@@ -333,18 +418,59 @@ def update_product_packaging(
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลสินค้า")
 
     changed: list[str] = []
+    next_upb = (
+        payload.units_per_box
+        if "units_per_box" in payload.model_fields_set
+        else product.units_per_box
+    )
+    next_bpc = (
+        payload.boxes_per_carton
+        if "boxes_per_carton" in payload.model_fields_set
+        else product.boxes_per_carton
+    )
+    next_cpp = (
+        payload.cartons_per_pallet
+        if "cartons_per_pallet" in payload.model_fields_set
+        else product.cartons_per_pallet
+    )
+    next_ti = (
+        payload.pallet_ti
+        if "pallet_ti" in payload.model_fields_set
+        else product.pallet_ti
+    )
+    next_hi = (
+        payload.pallet_hi
+        if "pallet_hi" in payload.model_fields_set
+        else product.pallet_hi
+    )
+    norm_cpp, norm_ti, norm_hi = validate_packaging_hierarchy(
+        next_upb, next_bpc, next_cpp, next_ti, next_hi
+    )
+
     if payload.box_unit_name is not None:
         product.box_unit_name = payload.box_unit_name.strip() or "กล่อง"
         changed.append(f"box_unit={product.box_unit_name}")
     if "units_per_box" in payload.model_fields_set:
-        product.units_per_box = payload.units_per_box
+        product.units_per_box = next_upb
         changed.append(f"units_per_box={product.units_per_box}")
     if payload.carton_unit_name is not None:
         product.carton_unit_name = payload.carton_unit_name.strip() or "ลัง"
         changed.append(f"carton_unit={product.carton_unit_name}")
     if "boxes_per_carton" in payload.model_fields_set:
-        product.boxes_per_carton = payload.boxes_per_carton
+        product.boxes_per_carton = next_bpc
         changed.append(f"boxes_per_carton={product.boxes_per_carton}")
+    if payload.pallet_unit_name is not None:
+        product.pallet_unit_name = payload.pallet_unit_name.strip() or "เลท"
+        changed.append(f"pallet_unit={product.pallet_unit_name}")
+    if (
+        "cartons_per_pallet" in payload.model_fields_set
+        or "pallet_ti" in payload.model_fields_set
+        or "pallet_hi" in payload.model_fields_set
+    ):
+        product.cartons_per_pallet = norm_cpp
+        product.pallet_ti = norm_ti
+        product.pallet_hi = norm_hi
+        changed.append(f"tihi={norm_ti}x{norm_hi},cpp={norm_cpp}")
 
     session.add(product)
     session.commit()

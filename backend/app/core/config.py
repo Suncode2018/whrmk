@@ -11,6 +11,12 @@ IS_PRODUCTION = APP_ENV == "production"
 
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./whrmk.db")
 
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", str(_BACKEND_DIR / "uploads"))).resolve()
+MEDIA_URL_TTL_SECONDS = int(os.getenv("MEDIA_URL_TTL_SECONDS", "3600"))
+PRODUCT_IMAGE_MAX_BYTES = int(os.getenv("PRODUCT_IMAGE_MAX_BYTES", str(10 * 1024 * 1024)))
+PRODUCT_IMAGE_MAX_COUNT = int(os.getenv("PRODUCT_IMAGE_MAX_COUNT", "10"))
+
 DEFAULT_DEV_SECRET_KEY = "whrmk-openwebui-wms-secret-key-change-in-production-2026"
 SECRET_KEY = os.getenv("SECRET_KEY", DEFAULT_DEV_SECRET_KEY)
 ALGORITHM = "HS256"

@@ -1,48 +1,20 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeftRight,
-  Boxes,
-  Building2,
-  ClipboardList,
-  History,
-  LayoutDashboard,
   LogOut,
   Menu,
   Moon,
-  Package,
   PanelLeftClose,
   PanelLeftOpen,
-  Store,
+  Pin,
   Sun,
-  Truck,
-  Users,
 } from 'lucide-react';
+import { NAV_ITEMS, matchNavItem } from '../config/navItems';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import type { MenuKey } from '../types';
+import { recordMenuVisit, useFrequentMenus } from '../hooks/useFrequentMenus';
 
-interface NavItem {
-  menuKey: MenuKey;
-  to: string;
-  label: string;
-  icon: React.FC<{ className?: string }>;
-  adminOnly?: boolean;
-  group: string;
-}
-
-const NAV_ITEMS: NavItem[] = [
-  { menuKey: 'dashboard', to: '/', label: 'ภาพรวม', icon: LayoutDashboard, group: 'งานคลัง' },
-  { menuKey: 'orders', to: '/orders', label: 'งานค้างส่ง', icon: ClipboardList, group: 'งานคลัง' },
-  { menuKey: 'operations', to: '/operations', label: 'รับเข้า-เบิกออก', icon: ArrowLeftRight, group: 'งานคลัง' },
-  { menuKey: 'inventory', to: '/inventory', label: 'ยอดสต็อก', icon: Boxes, group: 'งานคลัง' },
-  { menuKey: 'ledger', to: '/ledger', label: 'ประวัติสต็อก', icon: History, group: 'งานคลัง' },
-  { menuKey: 'products', to: '/products', label: 'ข้อมูลสินค้า', icon: Package, group: 'ข้อมูลหลัก' },
-  { menuKey: 'warehouses', to: '/warehouses', label: 'คลัง & ชั้นวาง', icon: Building2, group: 'ข้อมูลหลัก' },
-  { menuKey: 'suppliers', to: '/suppliers', label: 'คู่ค้า', icon: Truck, group: 'ข้อมูลหลัก' },
-  { menuKey: 'clients', to: '/clients', label: 'ลูกค้า', icon: Store, group: 'ข้อมูลหลัก' },
-  { menuKey: 'users', to: '/users', label: 'ผู้ใช้งาน', icon: Users, adminOnly: true, group: 'ข้อมูลหลัก' },
-];
+const TOP_SIDEBAR_COUNT = 6;
 
 export const AppLayout: React.FC = () => {
   const { user, logout, isAdmin, can } = useAuth();
@@ -53,15 +25,45 @@ export const AppLayout: React.FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const visibleItems = NAV_ITEMS.filter((item) =>
-    item.adminOnly ? isAdmin : can(item.menuKey, 'read')
+  const visibleItems = useMemo(
+    () =>
+      NAV_ITEMS.filter((item) =>
+        item.adminOnly ? isAdmin : can(item.menuKey, 'read')
+      ),
+    [isAdmin, can]
   );
-  const groups = Array.from(new Set(visibleItems.map((i) => i.group)));
+  const homeItem = useMemo(
+    () => visibleItems.find((i) => i.to === '/'),
+    [visibleItems]
+  );
+  const allowedNonHome = useMemo(
+    () => visibleItems.filter((i) => i.to !== '/'),
+    [visibleItems]
+  );
 
-  const currentPage =
-    visibleItems.find((i) =>
-      i.to === '/' ? location.pathname === '/' : location.pathname.startsWith(i.to)
-    )?.label || 'ระบบจัดการคลังสินค้า';
+  const { rankedMenus, hasUsageHistory } = useFrequentMenus(
+    user?.username,
+    allowedNonHome
+  );
+
+  const topMenus = rankedMenus.slice(0, TOP_SIDEBAR_COUNT);
+  const hasPinnedInTop = topMenus.some((m) => m.pinned);
+  const hiddenCount = Math.max(0, rankedMenus.length - topMenus.length);
+
+  const matchedNavItem = matchNavItem(location.pathname, visibleItems);
+  const currentPage = matchedNavItem?.label || 'ระบบจัดการคลังสินค้า';
+  const activeExtraItem =
+    matchedNavItem &&
+    matchedNavItem.to !== '/' &&
+    !topMenus.some((m) => m.to === matchedNavItem.to)
+      ? matchedNavItem
+      : null;
+
+  useEffect(() => {
+    if (user?.username && matchedNavItem && matchedNavItem.to !== '/') {
+      recordMenuVisit(user.username, matchedNavItem.to);
+    }
+  }, [location.pathname, user?.username, matchedNavItem]);
 
   const initials = (user?.full_name || user?.username || 'U')
     .slice(0, 2)
@@ -120,45 +122,124 @@ export const AppLayout: React.FC = () => {
           </button>
         </div>
 
-        {/* Grouped Navigation Items */}
+        {/* Smart Sidebar: Home Menu + Top 6 Frequent/Pinned + Active Extra */}
         <nav className="flex-1 overflow-y-auto px-2.5 py-2 space-y-3">
-          {groups.map((group) => (
-            <div key={group}>
+          {homeItem && (
+            <div className="space-y-0.5">
+              {(() => {
+                const HomeIcon = homeItem.icon;
+                return (
+                  <NavLink
+                    to={homeItem.to}
+                    end
+                    onClick={() => isMobile && setMobileOpen(false)}
+                    title={isCollapsed ? homeItem.label : undefined}
+                    className={({ isActive }) =>
+                      `flex items-center ${
+                        isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+                      } py-2 rounded-xl text-[13px] transition-colors ${
+                        isActive
+                          ? 'bg-neutral-200/85 text-neutral-950 font-semibold dark:bg-[#262626] dark:text-white'
+                          : 'text-neutral-700 hover:bg-neutral-200/50 hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-white/[0.05] dark:hover:text-white'
+                      }`
+                    }
+                  >
+                    <HomeIcon className="w-4 h-4 shrink-0" />
+                    {!isCollapsed && <span className="truncate">{homeItem.label}</span>}
+                  </NavLink>
+                );
+              })()}
+            </div>
+          )}
+
+          {topMenus.length > 0 && (
+            <div>
               {!isCollapsed && (
                 <div className="px-2.5 pb-1 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
-                  {group}
+                  {hasPinnedInTop
+                    ? 'ใช้บ่อย / ปักหมุด'
+                    : hasUsageHistory
+                    ? 'ใช้บ่อย'
+                    : 'เมนูแนะนำ'}
                 </div>
               )}
               <div className="space-y-0.5">
-                {visibleItems
-                  .filter((i) => i.group === group)
-                  .map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <NavLink
-                        key={item.to}
-                        to={item.to}
-                        end={item.to === '/'}
-                        onClick={() => isMobile && setMobileOpen(false)}
-                        title={isCollapsed ? item.label : undefined}
-                        className={({ isActive }) =>
-                          `flex items-center ${
-                            isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
-                          } py-1.5 rounded-xl text-[13px] transition-colors ${
-                            isActive
-                              ? 'bg-neutral-200/80 text-neutral-950 font-medium dark:bg-[#262626] dark:text-white'
-                              : 'text-neutral-600 hover:bg-neutral-200/50 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-200'
-                          }`
-                        }
-                      >
-                        <Icon className="w-4 h-4 shrink-0" />
-                        {!isCollapsed && <span className="truncate">{item.label}</span>}
-                      </NavLink>
-                    );
-                  })}
+                {topMenus.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink
+                      key={item.to}
+                      to={item.to}
+                      onClick={() => isMobile && setMobileOpen(false)}
+                      title={isCollapsed ? item.label : undefined}
+                      className={({ isActive }) =>
+                        `flex items-center ${
+                          isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+                        } py-1.5 rounded-xl text-[13px] transition-colors ${
+                          isActive
+                            ? 'bg-neutral-200/80 text-neutral-950 font-medium dark:bg-[#262626] dark:text-white'
+                            : 'text-neutral-600 hover:bg-neutral-200/50 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-200'
+                        }`
+                      }
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {!isCollapsed && (
+                        <>
+                          <span className="truncate">{item.label}</span>
+                          {item.pinned && (
+                            <Pin className="w-3 h-3 text-amber-500 fill-current shrink-0 ml-auto" />
+                          )}
+                        </>
+                      )}
+                    </NavLink>
+                  );
+                })}
               </div>
             </div>
-          ))}
+          )}
+
+          {activeExtraItem && (
+            <div className="pt-2 border-t border-neutral-200/70 dark:border-white/[0.06]">
+              {!isCollapsed && (
+                <div className="px-2.5 pb-1 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+                  กำลังใช้งาน
+                </div>
+              )}
+              {(() => {
+                const ExtraIcon = activeExtraItem.icon;
+                return (
+                  <NavLink
+                    to={activeExtraItem.to}
+                    onClick={() => isMobile && setMobileOpen(false)}
+                    title={isCollapsed ? activeExtraItem.label : undefined}
+                    className={`flex items-center ${
+                      isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+                    } py-1.5 rounded-xl text-[13px] bg-neutral-200/80 text-neutral-950 font-medium dark:bg-[#262626] dark:text-white transition-colors`}
+                  >
+                    <ExtraIcon className="w-4 h-4 shrink-0" />
+                    {!isCollapsed && (
+                      <span className="truncate">{activeExtraItem.label}</span>
+                    )}
+                  </NavLink>
+                );
+              })()}
+            </div>
+          )}
+
+          {!isCollapsed && hiddenCount > 0 && homeItem && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isMobile) setMobileOpen(false);
+                  navigate(homeItem.to);
+                }}
+                className="w-full text-left px-3 py-1.5 rounded-xl text-[11px] font-medium text-neutral-400 hover:text-neutral-900 hover:bg-neutral-200/50 dark:text-neutral-500 dark:hover:text-neutral-200 dark:hover:bg-white/[0.05] transition-colors"
+              >
+                ดูเมนูทั้งหมด ({rankedMenus.length}) →
+              </button>
+            </div>
+          )}
         </nav>
 
         {/* Minimal Bottom User Dock */}

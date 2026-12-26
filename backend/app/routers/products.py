@@ -5,10 +5,24 @@ from sqlmodel import Session, or_, select
 
 from app.core.audit import log_security_event
 from app.core.database import get_session
-from app.core.permissions import require_any_read, require_permission
+from app.core.media import (
+    build_unsigned_media_path,
+    sign_media_url,
+    strip_media_signature,
+)
+from app.core.permissions import OPERATION_MENU_KEYS, require_any_read, require_permission
 from app.core.rate_limit import extract_client_ip
 from app.core.security import require_admin
-from app.models.entities import Category, Client, Product, ProductComponent, StockBalance, Supplier, User
+from app.models.entities import (
+    Category,
+    Client,
+    Product,
+    ProductComponent,
+    ProductImage,
+    StockBalance,
+    Supplier,
+    User,
+)
 from app.schemas.api_schemas import (
     CategoryCreate,
     CategoryRead,
@@ -22,6 +36,41 @@ router = APIRouter(tags=["Categories & Products"])
 
 VALID_ITEM_TYPES = {"RM", "PKG", "FG", "SEMI", "BULK"}
 VALID_PRODUCT_STATUSES = {"ACTIVE", "DRAFT", "INACTIVE"}
+
+
+def validate_packaging_hierarchy(
+    units_per_box: Optional[int],
+    boxes_per_carton: Optional[int],
+    cartons_per_pallet: Optional[int],
+    pallet_ti: Optional[int],
+    pallet_hi: Optional[int],
+) -> tuple[Optional[int], Optional[int], Optional[int]]:
+    """Validate 4-tier packaging chain + Ti×Hi and return normalized (cartons_per_pallet, ti, hi)."""
+    if (pallet_ti is not None) ^ (pallet_hi is not None):
+        raise HTTPException(
+            status_code=400,
+            detail="กรุณาระบุทั้ง Ti (ลัง/ชั้น) และ Hi (ชั้น/เลท) คู่กัน",
+        )
+    if pallet_ti is not None and pallet_hi is not None:
+        computed = pallet_ti * pallet_hi
+        if computed > 100_000:
+            raise HTTPException(
+                status_code=400,
+                detail="ค่า Ti × Hi สูงเกินกำหนด (สูงสุด 100,000 ลัง/เลท)",
+            )
+        cartons_per_pallet = computed
+
+    if boxes_per_carton is not None and not units_per_box:
+        raise HTTPException(
+            status_code=400,
+            detail="กรุณาระบุ 'หน่วยต่อกล่อง' ก่อนตั้งค่า 'กล่องต่อลัง'",
+        )
+    if cartons_per_pallet is not None and (not units_per_box or not boxes_per_carton):
+        raise HTTPException(
+            status_code=400,
+            detail="กรุณาระบุ 'หน่วยต่อกล่อง' และ 'กล่องต่อลัง' ก่อนตั้งค่าลังต่อเลท / TiHi",
+        )
+    return cartons_per_pallet, pallet_ti, pallet_hi
 
 
 def build_product_read(session: Session, p: Product) -> ProductRead:
@@ -39,13 +88,57 @@ def build_product_read(session: Session, p: Product) -> ProductRead:
         ),
         4,
     )
-    component_count = int(
+    comp_type_single = session.exec(
+        select(Product.item_type, func.count(ProductComponent.id))
+        .join(Product, ProductComponent.component_product_id == Product.id)
+        .where(ProductComponent.fg_product_id == p.id)
+        .group_by(Product.item_type)
+    ).all()
+    component_type_counts = {
+        (itype or "PKG").upper(): int(cnt or 0) for itype, cnt in comp_type_single
+    }
+    component_count = sum(component_type_counts.values())
+    used_in_fg_skus = list(
+        dict.fromkeys(
+            session.exec(
+                select(Product.sku)
+                .join(ProductComponent, ProductComponent.fg_product_id == Product.id)
+                .where(ProductComponent.component_product_id == p.id)
+                .order_by(Product.sku)
+            ).all()
+        )
+    )
+    image_count = int(
         session.exec(
-            select(func.count(ProductComponent.id)).where(
-                ProductComponent.fg_product_id == p.id
+            select(func.count(ProductImage.id)).where(
+                ProductImage.product_id == p.id
             )
         ).one()
         or 0
+    )
+    primary_img = session.exec(
+        select(ProductImage)
+        .where(ProductImage.product_id == p.id)
+        .order_by(
+            ProductImage.is_primary.desc(),  # type: ignore[attr-defined]
+            ProductImage.sort_order.asc(),  # type: ignore[attr-defined]
+            ProductImage.id.asc(),  # type: ignore[attr-defined]
+        )
+    ).first()
+    active_lot_count = int(
+        session.exec(
+            select(func.count(StockBalance.id)).where(
+                StockBalance.product_id == p.id,
+                StockBalance.quantity > 0,
+            )
+        ).one()
+        or 0
+    )
+    signed_image_url = sign_media_url(p.image_url)
+    signed_thumb_url = (
+        sign_media_url(build_unsigned_media_path(p.id, primary_img.thumb_name))  # type: ignore[arg-type]
+        if (primary_img is not None and p.id is not None)
+        else signed_image_url
     )
     return ProductRead(
         id=p.id,  # type: ignore[arg-type]
@@ -71,7 +164,13 @@ def build_product_read(session: Session, p: Product) -> ProductRead:
         boxes_per_carton=p.boxes_per_carton,
         box_unit_name=p.box_unit_name or "กล่อง",
         carton_unit_name=p.carton_unit_name or "ลัง",
-        image_url=p.image_url,
+        cartons_per_pallet=p.cartons_per_pallet,
+        pallet_ti=p.pallet_ti,
+        pallet_hi=p.pallet_hi,
+        pallet_unit_name=p.pallet_unit_name or "เลท",
+        image_url=signed_image_url,
+        thumb_url=signed_thumb_url,
+        image_count=image_count,
         unit=p.unit,
         cost_price=p.cost_price,
         selling_price=p.selling_price,
@@ -82,6 +181,9 @@ def build_product_read(session: Session, p: Product) -> ProductRead:
         is_low_stock=p.is_active and p.min_stock_level > 0 and total_stock < p.min_stock_level,
         component_count=component_count,
         linked_from_skus=[],
+        component_type_counts=component_type_counts,
+        used_in_fg_skus=used_in_fg_skus,
+        active_lot_count=active_lot_count,
     )
 
 
@@ -109,18 +211,70 @@ def build_products_read(
     ).all()
     stock_map = {int(pid): round(float(qty or 0.0), 4) for pid, qty in stock_rows}
 
-    comp_rows = session.exec(
+    active_lot_rows = session.exec(
+        select(
+            StockBalance.product_id,
+            func.count(StockBalance.id),
+        )
+        .where(StockBalance.quantity > 0)
+        .group_by(StockBalance.product_id)
+    ).all()
+    active_lot_map = {int(pid): int(cnt or 0) for pid, cnt in active_lot_rows}
+
+    comp_type_rows = session.exec(
         select(
             ProductComponent.fg_product_id,
+            Product.item_type,
             func.count(ProductComponent.id),
-        ).group_by(ProductComponent.fg_product_id)
+        )
+        .join(Product, ProductComponent.component_product_id == Product.id)
+        .group_by(ProductComponent.fg_product_id, Product.item_type)
     ).all()
-    comp_count_map = {int(fg_id): int(cnt or 0) for fg_id, cnt in comp_rows}
+    comp_type_map: dict[int, dict[str, int]] = {}
+    comp_count_map: dict[int, int] = {}
+    for fg_id, itype, cnt in comp_type_rows:
+        fid = int(fg_id)
+        c_int = int(cnt or 0)
+        key = (itype or "PKG").upper()
+        comp_type_map.setdefault(fid, {})[key] = c_int
+        comp_count_map[fid] = comp_count_map.get(fid, 0) + c_int
+
+    used_in_rows = session.exec(
+        select(ProductComponent.component_product_id, Product.sku)
+        .join(Product, ProductComponent.fg_product_id == Product.id)
+        .order_by(Product.sku)
+    ).all()
+    used_in_map: dict[int, list[str]] = {}
+    for comp_pid, fg_sku in used_in_rows:
+        lst = used_in_map.setdefault(int(comp_pid), [])
+        if fg_sku not in lst:
+            lst.append(fg_sku)
+
+    img_count_rows = session.exec(
+        select(
+            ProductImage.product_id,
+            func.count(ProductImage.id),
+        ).group_by(ProductImage.product_id)
+    ).all()
+    img_count_map = {int(pid): int(cnt or 0) for pid, cnt in img_count_rows}
+
+    primary_img_rows = session.exec(
+        select(ProductImage.product_id, ProductImage.thumb_name).where(
+            ProductImage.is_primary == True  # noqa: E712
+        )
+    ).all()
+    primary_thumb_map = {
+        int(pid): build_unsigned_media_path(int(pid), tname)
+        for pid, tname in primary_img_rows
+    }
 
     result: list[ProductRead] = []
     for p in products:
         cli_info = cli_map.get(p.client_id) if p.client_id else None
         total_stock = stock_map.get(p.id, 0.0) if p.id is not None else 0.0
+        signed_image_url = sign_media_url(p.image_url)
+        raw_thumb = primary_thumb_map.get(p.id) if p.id is not None else None
+        signed_thumb_url = sign_media_url(raw_thumb) if raw_thumb else signed_image_url
         result.append(
             ProductRead(
                 id=p.id,  # type: ignore[arg-type]
@@ -148,7 +302,13 @@ def build_products_read(
                 boxes_per_carton=p.boxes_per_carton,
                 box_unit_name=p.box_unit_name or "กล่อง",
                 carton_unit_name=p.carton_unit_name or "ลัง",
-                image_url=p.image_url,
+                cartons_per_pallet=p.cartons_per_pallet,
+                pallet_ti=p.pallet_ti,
+                pallet_hi=p.pallet_hi,
+                pallet_unit_name=p.pallet_unit_name or "เลท",
+                image_url=signed_image_url,
+                thumb_url=signed_thumb_url,
+                image_count=img_count_map.get(p.id, 0) if p.id is not None else 0,
                 unit=p.unit,
                 cost_price=p.cost_price,
                 selling_price=p.selling_price,
@@ -163,6 +323,11 @@ def build_products_read(
                 linked_from_skus=linked_from_map.get(p.id, [])
                 if (linked_from_map and p.id is not None)
                 else [],
+                component_type_counts=comp_type_map.get(p.id, {})
+                if p.id is not None
+                else {},
+                used_in_fg_skus=used_in_map.get(p.id, []) if p.id is not None else [],
+                active_lot_count=active_lot_map.get(p.id, 0) if p.id is not None else 0,
             )
         )
     return result
@@ -171,7 +336,7 @@ def build_products_read(
 @router.get("/api/categories", response_model=list[CategoryRead])
 def list_categories(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(require_any_read("products", "operations", "orders", "inventory"))],
+    _user: Annotated[User, Depends(require_any_read("products", "orders", "inventory", *OPERATION_MENU_KEYS))],
 ) -> list[CategoryRead]:
     categories = session.exec(select(Category).order_by(Category.name)).all()
     cnt_rows = session.exec(
@@ -313,7 +478,7 @@ _LINKED_TYPE_ORDER = {"PKG": 0, "RM": 1, "BULK": 2, "SEMI": 3, "FG": 4}
 @router.get("/api/products", response_model=list[ProductRead])
 def list_products(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(require_any_read("products", "operations", "orders", "inventory"))],
+    _user: Annotated[User, Depends(require_any_read("products", "orders", "inventory", *OPERATION_MENU_KEYS))],
     q: Optional[str] = Query(default=None, max_length=120),
     category_id: Optional[int] = Query(default=None),
     client_id: Optional[int] = Query(default=None),
@@ -322,6 +487,7 @@ def list_products(
     sales_channel: Optional[str] = Query(default=None, max_length=80),
     low_stock_only: bool = Query(default=False),
     stock_status: Optional[str] = Query(default=None),
+    formula_filter: Optional[str] = Query(default=None),
     include_linked: bool = Query(default=True),
     active_only: bool = Query(default=False),
 ) -> list[ProductRead]:
@@ -388,6 +554,18 @@ def list_products(
                     if fg_sku not in lst:
                         lst.append(fg_sku)
 
+        # In HAS_FORMULA mode, also support reverse lookup: searching an RM/PK code reveals its parent FG group(s)
+        ff_pre = (formula_filter or "").strip().upper()
+        if ff_pre == "HAS_FORMULA" and direct_ids:
+            parent_fg_ids = session.exec(
+                select(ProductComponent.fg_product_id).where(
+                    ProductComponent.component_product_id.in_(list(direct_ids))  # type: ignore[union-attr]
+                )
+            ).all()
+            for p_fg_id in parent_fg_ids:
+                candidate_ids.add(int(p_fg_id))
+                direct_ids.add(int(p_fg_id))
+
         if not candidate_ids:
             return []
 
@@ -417,6 +595,11 @@ def list_products(
         items = [it for it in items if it.total_stock > 0]
     elif status_filter == "OUT_OF_STOCK":
         items = [it for it in items if it.total_stock <= 0]
+    ff = (formula_filter or "").strip().upper()
+    if ff == "HAS_FORMULA":
+        items = [it for it in items if it.component_count > 0]
+    elif ff == "FG_NO_FORMULA":
+        items = [it for it in items if it.item_type == "FG" and it.component_count == 0]
     return items
 
 
@@ -424,7 +607,7 @@ def list_products(
 def lookup_product_by_code(
     code: str,
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(require_any_read("products", "operations", "orders", "inventory"))],
+    _user: Annotated[User, Depends(require_any_read("products", "orders", "inventory", *OPERATION_MENU_KEYS))],
 ) -> ProductRead:
     cleaned = code.strip()
     product = session.exec(
@@ -470,6 +653,14 @@ def create_product(
     if payload.client_id is not None and not session.get(Client, payload.client_id):
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแบรนด์ลูกค้า")
 
+    norm_cpp, norm_ti, norm_hi = validate_packaging_hierarchy(
+        payload.units_per_box,
+        payload.boxes_per_carton,
+        payload.cartons_per_pallet,
+        payload.pallet_ti,
+        payload.pallet_hi,
+    )
+
     product = Product(
         sku=sku,
         alt_codes=(payload.alt_codes or "").strip() or None,
@@ -488,7 +679,11 @@ def create_product(
         boxes_per_carton=payload.boxes_per_carton,
         box_unit_name=(payload.box_unit_name or "กล่อง").strip() or "กล่อง",
         carton_unit_name=(payload.carton_unit_name or "ลัง").strip() or "ลัง",
-        image_url=(payload.image_url or "").strip() or None,
+        cartons_per_pallet=norm_cpp,
+        pallet_ti=norm_ti,
+        pallet_hi=norm_hi,
+        pallet_unit_name=(payload.pallet_unit_name or "เลท").strip() or "เลท",
+        image_url=strip_media_signature(payload.image_url),
         unit=payload.unit.strip() or "ชิ้น",
         cost_price=max(payload.cost_price, 0.0),
         selling_price=max(payload.selling_price, 0.0),
@@ -571,16 +766,47 @@ def update_product(
         product.sales_channel = (payload.sales_channel or "").strip() or None
     if "pack_size_label" in payload.model_fields_set:
         product.pack_size_label = (payload.pack_size_label or "").strip() or None
-    if "units_per_box" in payload.model_fields_set:
-        product.units_per_box = payload.units_per_box
-    if "boxes_per_carton" in payload.model_fields_set:
-        product.boxes_per_carton = payload.boxes_per_carton
+    next_upb = (
+        payload.units_per_box
+        if "units_per_box" in payload.model_fields_set
+        else product.units_per_box
+    )
+    next_bpc = (
+        payload.boxes_per_carton
+        if "boxes_per_carton" in payload.model_fields_set
+        else product.boxes_per_carton
+    )
+    next_cpp = (
+        payload.cartons_per_pallet
+        if "cartons_per_pallet" in payload.model_fields_set
+        else product.cartons_per_pallet
+    )
+    next_ti = (
+        payload.pallet_ti
+        if "pallet_ti" in payload.model_fields_set
+        else product.pallet_ti
+    )
+    next_hi = (
+        payload.pallet_hi
+        if "pallet_hi" in payload.model_fields_set
+        else product.pallet_hi
+    )
+    norm_cpp, norm_ti, norm_hi = validate_packaging_hierarchy(
+        next_upb, next_bpc, next_cpp, next_ti, next_hi
+    )
+    product.units_per_box = next_upb
+    product.boxes_per_carton = next_bpc
+    product.cartons_per_pallet = norm_cpp
+    product.pallet_ti = norm_ti
+    product.pallet_hi = norm_hi
     if payload.box_unit_name is not None:
         product.box_unit_name = payload.box_unit_name.strip() or "กล่อง"
     if payload.carton_unit_name is not None:
         product.carton_unit_name = payload.carton_unit_name.strip() or "ลัง"
+    if payload.pallet_unit_name is not None:
+        product.pallet_unit_name = payload.pallet_unit_name.strip() or "เลท"
     if "image_url" in payload.model_fields_set:
-        product.image_url = (payload.image_url or "").strip() or None
+        product.image_url = strip_media_signature(payload.image_url)
     if payload.unit is not None:
         product.unit = payload.unit.strip() or "ชิ้น"
     if payload.cost_price is not None:

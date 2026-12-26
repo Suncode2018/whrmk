@@ -5,12 +5,24 @@ from sqlalchemy import func
 from sqlmodel import Session, or_, select
 
 from app.core.database import get_session
-from app.core.permissions import require_any_read, require_permission
+from app.core.media import (
+    build_unsigned_lot_media_path,
+    sign_lot_media_url,
+    sign_media_url,
+)
+from app.core.permissions import (
+    OPERATION_MENU_KEYS,
+    has_any_permission,
+    require_any_read,
+    require_permission,
+)
 from app.core.rate_limit import extract_client_ip
+from app.core.security import get_current_user
 from app.models.entities import (
     Category,
     Client,
     Location,
+    LotImage,
     Product,
     ProductionOrder,
     StockBalance,
@@ -23,6 +35,8 @@ from app.routers.products import build_products_read
 from app.schemas.api_schemas import (
     DashboardSummary,
     FefoSuggestionItem,
+    LotImageRead,
+    LotQueueItemRead,
     StockBalanceRead,
     StockTransactionCreate,
     StockTransactionRead,
@@ -146,7 +160,11 @@ def _query_balances(
                 boxes_per_carton=prod.boxes_per_carton,
                 box_unit_name=prod.box_unit_name or "กล่อง",
                 carton_unit_name=prod.carton_unit_name or "ลัง",
-                image_url=prod.image_url,
+                cartons_per_pallet=prod.cartons_per_pallet,
+                pallet_ti=prod.pallet_ti,
+                pallet_hi=prod.pallet_hi,
+                pallet_unit_name=prod.pallet_unit_name or "เลท",
+                image_url=sign_media_url(prod.image_url),
                 unit=prod.unit,
                 cost_price=prod.cost_price,
                 min_stock_level=prod.min_stock_level,
@@ -158,7 +176,9 @@ def _query_balances(
                 zone=loc.zone,
                 bin_code=loc.bin_code,
                 lot_number=bal.lot_number,
+                mfg_date=bal.mfg_date,
                 expiry_date=bal.expiry_date,
+                received_at=bal.received_at,
                 quantity=bal.quantity,
                 days_until_expiry=days,
                 expiry_status=exp_status,
@@ -171,7 +191,7 @@ def _query_balances(
 @router.get("/api/stock/balances", response_model=list[StockBalanceRead])
 def list_stock_balances(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(require_any_read("inventory", "operations", "products"))],
+    _user: Annotated[User, Depends(require_any_read("inventory", "products", *OPERATION_MENU_KEYS))],
     q: Optional[str] = Query(default=None, max_length=120),
     warehouse_id: Optional[int] = Query(default=None),
     location_id: Optional[int] = Query(default=None),
@@ -194,15 +214,149 @@ def list_stock_balances(
     )
 
 
+@router.get("/api/products/{product_id}/lots", response_model=list[LotQueueItemRead])
+def list_product_lots_queue(
+    product_id: int,
+    session: Annotated[Session, Depends(get_session)],
+    _user: Annotated[
+        User, Depends(require_any_read("products", "inventory", "orders", *OPERATION_MENU_KEYS))
+    ],
+    sort_mode: str = Query(default="FIFO"),
+    include_zero: bool = Query(default=False),
+) -> list[LotQueueItemRead]:
+    product = session.get(Product, product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลสินค้า")
+
+    mode = (sort_mode or "FIFO").strip().upper()
+    if mode not in ("FIFO", "FEFO"):
+        mode = "FIFO"
+
+    stmt = (
+        select(StockBalance, Location, Warehouse)
+        .join(Location, StockBalance.location_id == Location.id)
+        .join(Warehouse, Location.warehouse_id == Warehouse.id)
+        .where(StockBalance.product_id == product_id)
+    )
+    if not include_zero:
+        stmt = stmt.where(StockBalance.quantity > 0)
+    rows = list(session.exec(stmt).all())
+
+    # Single bulk query for all lot images of this product (no N+1)
+    img_rows = list(
+        session.exec(
+            select(LotImage)
+            .where(LotImage.product_id == product_id)
+            .order_by(LotImage.id.asc())  # type: ignore[attr-defined]
+        ).all()
+    )
+    imgs_by_lot: dict[str, list[LotImageRead]] = {}
+    for im in img_rows:
+        if im.id is None:
+            continue
+        full_p = build_unsigned_lot_media_path(im.product_id, im.file_name)
+        thumb_p = build_unsigned_lot_media_path(im.product_id, im.thumb_name)
+        imgs_by_lot.setdefault(im.lot_number, []).append(
+            LotImageRead(
+                id=im.id,
+                product_id=im.product_id,
+                lot_number=im.lot_number,
+                url=sign_lot_media_url(full_p) or full_p,
+                thumb_url=sign_lot_media_url(thumb_p) or thumb_p,
+                tag=im.tag,
+                caption=im.caption,
+                file_size=im.file_size,
+                width=im.width,
+                height=im.height,
+                uploaded_by=im.uploaded_by,
+                created_at=im.created_at,
+            )
+        )
+
+    def _sort_key(entry: tuple[StockBalance, Location, Warehouse, Optional[int], str]):
+        bal, _loc, _wh, _days, exp_status = entry
+        is_pickable = bal.quantity > 0 and exp_status != "EXPIRED"
+        bucket = 0 if is_pickable else (1 if bal.quantity > 0 else 2)
+        mfg_k = bal.mfg_date or date.max
+        exp_k = bal.expiry_date or date.max
+        rec_k = bal.received_at or bal.updated_at
+        if mode == "FEFO":
+            return (bucket, exp_k, mfg_k, rec_k, bal.lot_number)
+        return (bucket, mfg_k, rec_k, exp_k, bal.lot_number)
+
+    enriched = [
+        (bal, loc, wh, *_compute_expiry_info(bal.expiry_date))
+        for bal, loc, wh in rows
+    ]
+    enriched.sort(key=_sort_key)
+
+    result: list[LotQueueItemRead] = []
+    rank = 1
+    for bal, loc, wh, days, exp_status in enriched:
+        is_pickable = bal.quantity > 0 and exp_status != "EXPIRED"
+        assigned_rank: Optional[int] = None
+        if is_pickable:
+            assigned_rank = rank
+            rank += 1
+        result.append(
+            LotQueueItemRead(
+                balance_id=bal.id,  # type: ignore[arg-type]
+                product_id=bal.product_id,
+                location_id=loc.id,  # type: ignore[arg-type]
+                warehouse_id=wh.id,  # type: ignore[arg-type]
+                warehouse_code=wh.code,
+                warehouse_name=wh.name,
+                zone=loc.zone,
+                bin_code=loc.bin_code,
+                lot_number=bal.lot_number,
+                mfg_date=bal.mfg_date,
+                expiry_date=bal.expiry_date,
+                received_at=bal.received_at,
+                updated_at=bal.updated_at,
+                quantity=bal.quantity,
+                days_until_expiry=days,
+                expiry_status=exp_status,
+                queue_rank=assigned_rank,
+                is_pickable=is_pickable,
+                images=imgs_by_lot.get(bal.lot_number, []),
+            )
+        )
+    return result
+
+
 @router.get("/api/stock/fefo-suggest", response_model=list[FefoSuggestionItem])
 def get_fefo_suggestions(
     product_id: int,
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(require_permission("operations", "read"))],
+    _user: Annotated[
+        User,
+        Depends(
+            require_any_read(
+                "production_issue",
+                "outsource_issue",
+                "dispatch",
+                "transfer",
+                "putaway",
+                "returns",
+                "cycle_count",
+                "inventory",
+            )
+        ),
+    ],
     qty: float = Query(default=1.0, gt=0),
     warehouse_id: Optional[int] = Query(default=None),
 ) -> list[FefoSuggestionItem]:
     return suggest_fefo_picks(session, product_id, qty, warehouse_id)
+
+
+_TX_TYPE_CREATE_MENU_MAP: dict[str, tuple[tuple[str, ...], str]] = {
+    "INBOUND": (("receiving", "returns"), "รับเข้า / รับคืน"),
+    "OUTBOUND": (
+        ("production_issue", "outsource_issue", "dispatch"),
+        "เบิกผลิต / เบิกจ้างผลิต / จัดส่ง",
+    ),
+    "TRANSFER": (("putaway", "transfer", "returns"), "จัดเก็บ / โอนย้าย / กักกัน"),
+}
 
 
 @router.post("/api/stock/transactions", response_model=StockTransactionRead, status_code=201)
@@ -210,8 +364,28 @@ def submit_stock_transaction(
     payload: StockTransactionCreate,
     request: Request,
     session: Annotated[Session, Depends(get_session)],
-    current_user: Annotated[User, Depends(require_permission("operations", "create"))],
+    current_user: Annotated[User, Depends(get_current_user)],
 ) -> StockTransactionRead:
+    tx_type = (payload.tx_type or "").upper().strip()
+    if tx_type == "ADJUSTMENT":
+        if current_user.role != "admin":
+            raise HTTPException(
+                status_code=403,
+                detail="เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่มีสิทธิ์ 'นับสต็อก / ปรับยอด'",
+            )
+    elif tx_type in _TX_TYPE_CREATE_MENU_MAP:
+        allowed_keys, label_th = _TX_TYPE_CREATE_MENU_MAP[tx_type]
+        if not has_any_permission(session, current_user, allowed_keys, "create"):
+            raise HTTPException(
+                status_code=403,
+                detail=f"คุณไม่มีสิทธิ์บันทึกรายการในเมนู '{label_th}' กรุณาติดต่อผู้ดูแลระบบ (Admin)",
+            )
+    else:
+        raise HTTPException(
+            status_code=400,
+            detail=f"ประเภทรายการไม่ถูกต้อง: {tx_type}",
+        )
+
     return create_stock_transaction(
         session, payload, current_user, client_ip=extract_client_ip(request)
     )
@@ -257,7 +431,7 @@ def get_stock_transaction(
 @router.get("/api/dashboard/summary", response_model=DashboardSummary)
 def get_dashboard_summary(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(require_permission("dashboard", "read"))],
+    _user: Annotated[User, Depends(require_any_read("dashboard", "summary"))],
 ) -> DashboardSummary:
     total_products = int(
         session.exec(

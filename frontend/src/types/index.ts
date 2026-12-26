@@ -3,13 +3,22 @@ export type ApprovalStatus = 'APPROVED' | 'PENDING' | 'REJECTED';
 
 export type MenuKey =
   | 'dashboard'
+  | 'receiving'
+  | 'putaway'
+  | 'production_issue'
+  | 'outsource_issue'
+  | 'dispatch'
+  | 'transfer'
+  | 'returns'
+  | 'cycle_count'
+  | 'summary'
   | 'orders'
-  | 'operations'
   | 'inventory'
   | 'ledger'
   | 'clients'
   | 'products'
   | 'product_config'
+  | 'product_images'
   | 'warehouses'
   | 'suppliers'
   | 'users';
@@ -114,6 +123,24 @@ export interface Client {
   created_at: string;
 }
 
+export type ProductImageTag = 'PRODUCT' | 'CARTON_LABEL' | 'DETAIL';
+
+export interface ProductImage {
+  id: number;
+  product_id: number;
+  url: string;
+  thumb_url: string;
+  tag: ProductImageTag;
+  caption: string | null;
+  is_primary: boolean;
+  sort_order: number;
+  file_size: number;
+  width: number;
+  height: number;
+  uploaded_by: number | null;
+  created_at: string;
+}
+
 export interface Product {
   id: number;
   sku: string;
@@ -138,7 +165,13 @@ export interface Product {
   boxes_per_carton: number | null;
   box_unit_name: string;
   carton_unit_name: string;
+  cartons_per_pallet?: number | null;
+  pallet_ti?: number | null;
+  pallet_hi?: number | null;
+  pallet_unit_name?: string;
   image_url: string | null;
+  thumb_url?: string | null;
+  image_count?: number;
   unit: string;
   cost_price: number;
   selling_price: number;
@@ -149,6 +182,17 @@ export interface Product {
   is_low_stock: boolean;
   component_count: number;
   linked_from_skus: string[];
+  component_type_counts?: Record<string, number>;
+  used_in_fg_skus?: string[];
+  active_lot_count?: number;
+}
+
+export interface ProductTreeChild {
+  link_id: number;
+  fg_product_id: number;
+  qty_per_fg: number;
+  note: string | null;
+  product: Product;
 }
 
 export type ExpiryStatus = 'NORMAL' | 'NEAR_EXPIRY' | 'EXPIRED' | 'NO_EXPIRY';
@@ -169,7 +213,13 @@ export interface StockBalance {
   boxes_per_carton: number | null;
   box_unit_name: string;
   carton_unit_name: string;
+  cartons_per_pallet?: number | null;
+  pallet_ti?: number | null;
+  pallet_hi?: number | null;
+  pallet_unit_name?: string;
   image_url: string | null;
+  thumb_url?: string | null;
+  image_count?: number;
   unit: string;
   cost_price: number;
   min_stock_level: number;
@@ -181,7 +231,9 @@ export interface StockBalance {
   zone: string;
   bin_code: string;
   lot_number: string;
+  mfg_date?: string | null;
   expiry_date: string | null;
+  received_at?: string | null;
   quantity: number;
   days_until_expiry: number | null;
   expiry_status: ExpiryStatus;
@@ -224,7 +276,9 @@ export interface StockTransactionItem {
   to_location_id: number | null;
   to_location_label: string | null;
   lot_number: string;
+  mfg_date?: string | null;
   expiry_date: string | null;
+  received_at?: string | null;
   quantity: number;
   unit_cost: number;
   input_qty?: number | null;
@@ -355,7 +409,50 @@ export interface ProductComponent {
   component_box_unit_name: string;
   component_boxes_per_carton: number | null;
   component_carton_unit_name: string;
+  component_cartons_per_pallet?: number | null;
+  component_pallet_ti?: number | null;
+  component_pallet_hi?: number | null;
+  component_pallet_unit_name?: string;
   qty_per_fg: number;
   note: string | null;
   updated_at: string;
+}
+
+export type LotImageTag = 'LOT_LABEL' | 'PALLET' | 'COA';
+
+export interface LotImage {
+  id: number;
+  product_id: number;
+  lot_number: string;
+  url: string;
+  thumb_url: string;
+  tag: LotImageTag;
+  caption: string | null;
+  file_size: number;
+  width: number;
+  height: number;
+  uploaded_by: number | null;
+  created_at: string;
+}
+
+export interface LotQueueItem {
+  balance_id: number;
+  product_id: number;
+  location_id: number;
+  warehouse_id: number;
+  warehouse_code: string;
+  warehouse_name: string;
+  zone: string;
+  bin_code: string;
+  lot_number: string;
+  mfg_date: string | null;
+  expiry_date: string | null;
+  received_at: string | null;
+  updated_at: string;
+  quantity: number;
+  days_until_expiry: number | null;
+  expiry_status: ExpiryStatus;
+  queue_rank: number | null;
+  is_pickable: boolean;
+  images: LotImage[];
 }

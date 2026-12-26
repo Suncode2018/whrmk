@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AppLayout } from './components/AppLayout';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -14,8 +14,32 @@ import { OperationsPage } from './pages/OperationsPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { ProductsPage } from './pages/ProductsPage';
 import { SuppliersPage } from './pages/SuppliersPage';
+import { SummaryPage } from './pages/SummaryPage';
 import { UsersPage } from './pages/UsersPage';
 import { WarehousesPage } from './pages/WarehousesPage';
+
+const OperationsRedirect: React.FC = () => {
+  const [sp] = useSearchParams();
+  const txType = (sp.get('type') || '').toUpperCase();
+  const next = new URLSearchParams(sp);
+  next.delete('type');
+  const qs = next.toString();
+  const target =
+    txType === 'OUTBOUND'
+      ? '/dispatch'
+      : txType === 'TRANSFER'
+      ? '/transfer'
+      : txType === 'ADJUSTMENT'
+      ? '/cycle-count'
+      : '/receiving';
+  return <Navigate to={qs ? `${target}?${qs}` : target} replace />;
+};
+
+const OutboundRedirect: React.FC = () => {
+  const [sp] = useSearchParams();
+  const qs = sp.toString();
+  return <Navigate to={qs ? `/dispatch?${qs}` : '/dispatch'} replace />;
+};
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -103,13 +127,79 @@ export const App: React.FC = () => {
                   }
                 />
                 <Route
-                  path="/operations"
+                  path="/receiving"
                   element={
-                    <RequireMenu menu="operations">
-                      <OperationsPage />
+                    <RequireMenu menu="receiving">
+                      <OperationsPage key="op-receiving" mode="receiving" />
                     </RequireMenu>
                   }
                 />
+                <Route
+                  path="/putaway"
+                  element={
+                    <RequireMenu menu="putaway">
+                      <OperationsPage key="op-putaway" mode="putaway" />
+                    </RequireMenu>
+                  }
+                />
+                <Route
+                  path="/production-issue"
+                  element={
+                    <RequireMenu menu="production_issue">
+                      <OperationsPage key="op-production-issue" mode="production_issue" />
+                    </RequireMenu>
+                  }
+                />
+                <Route
+                  path="/outsource-issue"
+                  element={
+                    <RequireMenu menu="outsource_issue">
+                      <OperationsPage key="op-outsource-issue" mode="outsource_issue" />
+                    </RequireMenu>
+                  }
+                />
+                <Route
+                  path="/dispatch"
+                  element={
+                    <RequireMenu menu="dispatch">
+                      <OperationsPage key="op-dispatch" mode="dispatch" />
+                    </RequireMenu>
+                  }
+                />
+                <Route path="/outbound" element={<OutboundRedirect />} />
+                <Route
+                  path="/transfer"
+                  element={
+                    <RequireMenu menu="transfer">
+                      <OperationsPage key="op-transfer" mode="transfer" />
+                    </RequireMenu>
+                  }
+                />
+                <Route
+                  path="/returns"
+                  element={
+                    <RequireMenu menu="returns">
+                      <OperationsPage key="op-returns" mode="returns" />
+                    </RequireMenu>
+                  }
+                />
+                <Route
+                  path="/cycle-count"
+                  element={
+                    <RequireAdmin>
+                      <OperationsPage key="op-cycle-count" mode="cycle_count" />
+                    </RequireAdmin>
+                  }
+                />
+                <Route
+                  path="/summary"
+                  element={
+                    <RequireMenu menu="summary">
+                      <SummaryPage />
+                    </RequireMenu>
+                  }
+                />
+                <Route path="/operations" element={<OperationsRedirect />} />
                 <Route
                   path="/inventory"
                   element={
@@ -138,7 +228,15 @@ export const App: React.FC = () => {
                   path="/products"
                   element={
                     <RequireMenu menu="products">
-                      <ProductsPage />
+                      <ProductsPage key="products-all" />
+                    </RequireMenu>
+                  }
+                />
+                <Route
+                  path="/linked-products"
+                  element={
+                    <RequireMenu menu="products">
+                      <ProductsPage key="products-linked" linkedOnly />
                     </RequireMenu>
                   }
                 />

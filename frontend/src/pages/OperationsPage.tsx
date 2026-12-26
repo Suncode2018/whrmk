@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   Barcode,
+  Calculator,
   CheckCircle2,
   Plus,
   Sparkles,
@@ -12,6 +13,7 @@ import {
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import type {
+  Client,
   FefoSuggestionItem,
   Location,
   Product,
@@ -20,7 +22,7 @@ import type {
   Supplier,
   TransactionType,
 } from '../types';
-import { formatDate, formatNumber } from '../utils/format';
+import { formatDate, formatNumber, formatPackBreakdown } from '../utils/format';
 
 interface DraftLine {
   key: string;
@@ -28,10 +30,12 @@ interface DraftLine {
   from_location_id: number | '';
   to_location_id: number | '';
   lot_number: string;
+  mfg_date: string;
   expiry_date: string;
   quantity: number;
   counted_quantity: number;
   unit_cost: number;
+  calc_note?: string | null;
 }
 
 const makeEmptyLine = (defaultLocId: number | '' = ''): DraftLine => ({
@@ -40,25 +44,132 @@ const makeEmptyLine = (defaultLocId: number | '' = ''): DraftLine => ({
   from_location_id: defaultLocId,
   to_location_id: defaultLocId,
   lot_number: '',
+  mfg_date: '',
   expiry_date: '',
   quantity: 1,
   counted_quantity: 0,
   unit_cost: 0,
 });
 
-export const OperationsPage: React.FC = () => {
+export type OperationMode =
+  | 'receiving'
+  | 'putaway'
+  | 'production_issue'
+  | 'outsource_issue'
+  | 'dispatch'
+  | 'transfer'
+  | 'returns'
+  | 'cycle_count';
+
+interface ModeMeta {
+  title: string;
+  subtitle: string;
+  refPlaceholder: string;
+  notePlaceholder: string;
+  submitLabel: string;
+  defaultTxType: TransactionType;
+}
+
+const MODE_META: Record<OperationMode, ModeMeta> = {
+  receiving: {
+    title: 'รับสินค้าเข้าคลัง (Receiving)',
+    subtitle: 'รับ RM / PK / FG จากคู่ค้าหรือไลน์ผลิต พร้อมระบุ Lot · วันผลิต (MFG) · วันหมดอายุ (EXP)',
+    refPlaceholder: 'เช่น PO-2026-0045 หรือ ใบส่งของ / ใบผลิต',
+    notePlaceholder: 'ระบุรายละเอียดการรับเข้า (ถ้ามี)...',
+    submitLabel: 'ยืนยันรับสินค้าเข้าคลัง',
+    defaultTxType: 'INBOUND',
+  },
+  putaway: {
+    title: 'จัดเก็บเข้าชั้นวาง (Putaway)',
+    subtitle: 'ย้ายสินค้าจากจุดรับของขึ้นชั้นวาง (Bin) จัดเก็บจริง พร้อมบันทึก Lot ครบถ้วน',
+    refPlaceholder: 'เช่น GR-2026-0012 หรือ ใบรับเข้า',
+    notePlaceholder: 'ระบุรายละเอียดการจัดเก็บ (ถ้ามี)...',
+    submitLabel: 'ยืนยันจัดเก็บเข้าชั้นวาง',
+    defaultTxType: 'TRANSFER',
+  },
+  production_issue: {
+    title: 'เบิกผลิต (เข้าไลน์ผลิต)',
+    subtitle: 'เบิก RM / PK / เนื้อครีมเข้าไลน์ผลิตภายใน ตามคิว FIFO / FEFO (บล็อก Lot หมดอายุ)',
+    refPlaceholder: 'เช่น WO-2026-001 / เลขใบสั่งผลิต',
+    notePlaceholder: 'ระบุชื่อไลน์ผลิต / รหัสสูตร (ถ้ามี)...',
+    submitLabel: 'ยืนยันเบิกวัตถุดิบผลิต',
+    defaultTxType: 'OUTBOUND',
+  },
+  outsource_issue: {
+    title: 'เบิกจ้างผลิต (บริษัทข้างนอก)',
+    subtitle: 'เบิก RM / PK ส่งโรงงานผู้รับจ้างผลิตภายนอก ตัดสต็อกพร้อมระบุชื่อผู้รับจ้าง',
+    refPlaceholder: 'เช่น SUB-PO-2026-001 / ใบจ้างผลิต',
+    notePlaceholder: 'ระบุหมายเหตุการส่งจ้างผลิต (ถ้ามี)...',
+    submitLabel: 'ยืนยันเบิกส่งจ้างผลิต',
+    defaultTxType: 'OUTBOUND',
+  },
+  dispatch: {
+    title: 'จัดส่งสินค้าให้ลูกค้า (FG / FEFO)',
+    subtitle: 'จ่ายสินค้าสำเร็จรูป (FG) ส่งลูกค้าตามคิว FIFO / FEFO พร้อมหน่วย ลัง · ชั้น Ti · เลท',
+    refPlaceholder: 'เช่น DO-2026-001 / ใบส่งของ / ทะเบียนรถ',
+    notePlaceholder: 'ระบุขนส่ง / ปลายทางจัดส่ง (ถ้ามี)...',
+    submitLabel: 'ยืนยันจัดส่งสินค้า (FG)',
+    defaultTxType: 'OUTBOUND',
+  },
+  transfer: {
+    title: 'โอนย้ายชั้นวาง / ข้ามคลัง (Transfer)',
+    subtitle: 'ย้ายสินค้าระหว่างชั้นวาง ย้ายข้ามคลัง หรือรวมเศษพาเลทเข้าช่องเดียวกัน',
+    refPlaceholder: 'เช่น TRF-2026-001 / ใบโอนย้ายคลัง',
+    notePlaceholder: 'ระบุเหตุผลการโอนย้าย (ถ้ามี)...',
+    submitLabel: 'ยืนยันโอนย้ายสินค้า',
+    defaultTxType: 'TRANSFER',
+  },
+  returns: {
+    title: 'รับคืน / กักกันสินค้า (Return & Hold)',
+    subtitle: 'รับ RM/PK เหลือคืนจากไลน์ผลิต รับของตีกลับ หรือย้ายของชำรุด/รอ QC เข้าช่องกักกัน',
+    refPlaceholder: 'เช่น RET-001 / เลขที่ใบงานผลิต / ใบตีกลับ',
+    notePlaceholder: 'ระบุสาเหตุรับคืนหรือกักกัน...',
+    submitLabel: 'ยืนยันรับคืนเข้าคลัง',
+    defaultTxType: 'INBOUND',
+  },
+  cycle_count: {
+    title: 'นับสต็อก / ปรับยอด (Cycle Count & Adj)',
+    subtitle: 'ตรวจนับสต็อกจริงเทียบระบบ (รองรับคำนวณ กล่อง · ลัง · ชั้น Ti · เลท) — เฉพาะ Admin',
+    refPlaceholder: 'เช่น CC-2026-12 / รอบตรวจนับ',
+    notePlaceholder: 'ระบุเหตุผลการปรับยอด (บังคับ เช่น ตรวจนับรอบเดือน ธ.ค.)',
+    submitLabel: 'ยืนยันปรับปรุงยอดสต็อก',
+    defaultTxType: 'ADJUSTMENT',
+  },
+};
+
+const RETURN_REASON_CHIPS = [
+  'เหลือคืนจากไลน์ผลิต',
+  'ตีกลับจากลูกค้า',
+  'บรรจุภัณฑ์ชำรุด',
+  'รอผล QC / กักกัน',
+];
+
+const STAGING_BIN_REGEX = /(RCV|STG|RECV|STAGE|INBOUND|รับ)/i;
+
+export const OperationsPage: React.FC<{ mode?: OperationMode }> = ({
+  mode = 'receiving',
+}) => {
   const { isAdmin, can } = useAuth();
-  const canCreateTx = can('operations', 'create');
+  const canCreateTx = mode === 'cycle_count' ? isAdmin : can(mode, 'create');
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
 
-  const initialType = (searchParams.get('type') as TransactionType) || 'INBOUND';
-  const [txType, setTxType] = useState<TransactionType>(
-    initialType === 'ADJUSTMENT' && !isAdmin ? 'INBOUND' : initialType
+  const meta = MODE_META[mode];
+  const [returnsAction, setReturnsAction] = useState<'RETURN_IN' | 'HOLD_TRANSFER'>(
+    'RETURN_IN'
   );
 
+  const txType: TransactionType =
+    mode === 'returns'
+      ? returnsAction === 'RETURN_IN'
+        ? 'INBOUND'
+        : 'TRANSFER'
+      : meta.defaultTxType;
+
   const [supplierId, setSupplierId] = useState<string>('');
+  const [clientId, setClientId] = useState<string>('');
+  const [showAllTypes, setShowAllTypes] = useState<boolean>(false);
   const [referenceNo, setReferenceNo] = useState('');
   const [note, setNote] = useState('');
   const [scanInput, setScanInput] = useState('');
@@ -66,6 +177,14 @@ export const OperationsPage: React.FC = () => {
     null
   );
   const [lines, setLines] = useState<DraftLine[]>([makeEmptyLine()]);
+  const [openCalcKey, setOpenCalcKey] = useState<string | null>(null);
+  const [calcCounts, setCalcCounts] = useState({
+    pallets: '',
+    layers: '',
+    cartons: '',
+    boxes: '',
+    rem: '',
+  });
 
   const { data: products = [] } = useQuery<Product[]>({
     queryKey: ['products-active'],
@@ -82,16 +201,116 @@ export const OperationsPage: React.FC = () => {
     queryFn: () => apiFetch<Supplier[]>('/api/suppliers?active_only=true'),
   });
 
+  const { data: clients = [] } = useQuery<Client[]>({
+    queryKey: ['clients-active'],
+    queryFn: () => apiFetch<Client[]>('/api/clients?active_only=true'),
+    enabled: mode === 'dispatch',
+  });
+
   const { data: balances = [] } = useQuery<StockBalance[]>({
     queryKey: ['stock-balances-all'],
     queryFn: () => apiFetch<StockBalance[]>('/api/stock/balances?hide_zero=true'),
   });
 
-  const switchType = (next: TransactionType) => {
-    setTxType(next);
-    setSearchParams({ type: next });
-    setFeedback(null);
-    setLines([makeEmptyLine(locations[0]?.id ?? '')]);
+  // 1-click prefill from FIFO/FEFO Lot Queue (?type=OUTBOUND&product_id=...&location_id=...&lot=...)
+  const prefillAppliedRef = useRef<string | null>(null);
+  useEffect(() => {
+    const pidParam = searchParams.get('product_id');
+    const locParam = searchParams.get('location_id');
+    const lotParam = searchParams.get('lot');
+    if (!pidParam || !locParam) return;
+    const key = `${pidParam}:${locParam}:${lotParam ?? ''}`;
+    if (prefillAppliedRef.current === key) return;
+    if (products.length === 0 || balances.length === 0) return;
+
+    const pid = Number(pidParam);
+    const lid = Number(locParam);
+    const prod = products.find((p) => p.id === pid);
+    if (!prod) return;
+
+    const normLot = lotParam === null || lotParam === '-' ? '-' : lotParam;
+    const bal = balances.find(
+      (b) => b.product_id === pid && b.location_id === lid && b.lot_number === normLot
+    );
+    setLines([
+      {
+        key: Math.random().toString(36).slice(2),
+        product_id: pid,
+        from_location_id: lid,
+        to_location_id: lid,
+        lot_number: normLot === '-' ? '' : normLot,
+        mfg_date: bal?.mfg_date || '',
+        expiry_date: bal?.expiry_date || '',
+        quantity: 1,
+        counted_quantity: bal ? bal.quantity : 0,
+        unit_cost: prod.cost_price,
+      },
+    ]);
+    setFeedback({
+      type: 'ok',
+      msg: `เลือกสินค้า ${prod.sku}${
+        normLot !== '-' ? ` · Lot ${normLot}` : ''
+      } จากคิว FIFO/FEFO ให้แล้ว${
+        bal ? ` (คงเหลือ ${formatNumber(bal.quantity)} ${prod.unit})` : ''
+      }`,
+    });
+    prefillAppliedRef.current = key;
+  }, [searchParams, products, balances]);
+
+  // Reset draft state cleanly whenever user switches between dedicated menu routes
+  const prevModeRef = useRef<OperationMode>(mode);
+  useEffect(() => {
+    if (prevModeRef.current !== mode) {
+      prevModeRef.current = mode;
+      setFeedback(null);
+      setReferenceNo('');
+      setNote('');
+      setSupplierId('');
+      setClientId('');
+      setShowAllTypes(false);
+      setScanInput('');
+      setOpenCalcKey(null);
+      setLines([makeEmptyLine(locations[0]?.id ?? '')]);
+    }
+  }, [mode, locations]);
+
+  const putawayCandidates = (() => {
+    if (mode !== 'putaway') return [];
+    const positive = balances.filter((b) => b.quantity > 0);
+    const staging = positive.filter((b) => {
+      const loc = locations.find((l) => l.id === b.location_id);
+      const hay = `${b.bin_code || ''} ${loc?.zone || ''}`;
+      return STAGING_BIN_REGEX.test(hay);
+    });
+    return (staging.length > 0 ? staging : positive).slice(0, 8);
+  })();
+
+  const pickPutawayItem = (bal: StockBalance) => {
+    const prod = products.find((p) => p.id === bal.product_id);
+    const targetLoc =
+      locations.find((l) => l.id !== bal.location_id)?.id || locations[0]?.id || '';
+    const newLine: DraftLine = {
+      key: Math.random().toString(36).slice(2),
+      product_id: bal.product_id,
+      from_location_id: bal.location_id,
+      to_location_id: targetLoc,
+      lot_number: bal.lot_number === '-' ? '' : bal.lot_number,
+      mfg_date: bal.mfg_date || '',
+      expiry_date: bal.expiry_date || '',
+      quantity: bal.quantity,
+      counted_quantity: bal.quantity,
+      unit_cost: prod?.cost_price ?? 0,
+    };
+    setLines((prev) => {
+      const cleaned = prev.filter((r) => r.product_id !== '');
+      return [...cleaned, newLine];
+    });
+    setFeedback({
+      type: 'ok',
+      msg: `เลือก ${bal.sku} (${bal.warehouse_code}/${bal.bin_code}) จำนวน ${formatNumber(
+        bal.quantity
+      )} ${bal.unit} — กรุณาเลือกชั้นวางปลายทาง`,
+    });
   };
 
   const updateLine = (key: string, patch: Partial<DraftLine>) => {
@@ -127,6 +346,7 @@ export const OperationsPage: React.FC = () => {
           locations[0]?.id ||
           '',
         lot_number: pick.lot_number === '-' ? '' : pick.lot_number,
+        mfg_date: '',
         expiry_date: pick.expiry_date || '',
         quantity: pick.suggested_qty > 0 ? pick.suggested_qty : 1,
         counted_quantity: pick.available_qty,
@@ -182,6 +402,7 @@ export const OperationsPage: React.FC = () => {
           from_location_id: defaultLoc,
           to_location_id: defaultLoc,
           lot_number: '',
+          mfg_date: '',
           expiry_date: '',
           quantity: 1,
           counted_quantity: product.total_stock,
@@ -210,6 +431,30 @@ export const OperationsPage: React.FC = () => {
       if (validLines.length === 0) {
         throw new Error('กรุณาเลือกสินค้าอย่างน้อย 1 รายการ');
       }
+      if (mode === 'cycle_count' && !note.trim()) {
+        throw new Error('กรุณาระบุเหตุผลการปรับยอดตรวจนับในช่องหมายเหตุ');
+      }
+      if (mode === 'outsource_issue' && !supplierId) {
+        throw new Error('กรุณาเลือกบริษัทผู้รับจ้างผลิต (Outsource)');
+      }
+
+      let finalNote = note.trim();
+      if (mode === 'production_issue') {
+        finalNote = finalNote ? `[เบิกผลิต] ${finalNote}` : '[เบิกผลิต]';
+      } else if (mode === 'outsource_issue') {
+        const vendor = suppliers.find((s) => String(s.id) === supplierId);
+        const tag = vendor ? `[จ้างผลิต: ${vendor.name}]` : '[จ้างผลิต]';
+        finalNote = finalNote ? `${tag} ${finalNote}` : tag;
+      } else if (mode === 'dispatch') {
+        const client = clients.find((c) => String(c.id) === clientId);
+        const tag = client ? `[จัดส่ง: ${client.name}]` : '[จัดส่ง]';
+        finalNote = finalNote ? `${tag} ${finalNote}` : tag;
+      } else if (mode === 'returns') {
+        const tag = returnsAction === 'RETURN_IN' ? '[รับคืน]' : '[กักกัน/ชำรุด]';
+        finalNote = finalNote ? `${tag} ${finalNote}` : tag;
+      } else if (mode === 'putaway') {
+        finalNote = finalNote ? `[จัดเก็บ] ${finalNote}` : '[จัดเก็บ]';
+      }
 
       const items = validLines.map((l) => ({
         product_id: Number(l.product_id),
@@ -222,20 +467,25 @@ export const OperationsPage: React.FC = () => {
             ? Number(l.to_location_id) || null
             : null,
         lot_number: l.lot_number.trim() || '-',
+        mfg_date: l.mfg_date || null,
         expiry_date: l.expiry_date || null,
         quantity: Number(l.quantity) || 0,
         counted_quantity:
           txType === 'ADJUSTMENT' ? Number(l.counted_quantity) : undefined,
         unit_cost: Number(l.unit_cost) || 0,
+        calc_note: l.calc_note || null,
       }));
 
       return apiFetch<StockTransaction>('/api/stock/transactions', {
         method: 'POST',
         body: JSON.stringify({
           tx_type: txType,
-          supplier_id: txType === 'INBOUND' && supplierId ? Number(supplierId) : null,
+          supplier_id:
+            (txType === 'INBOUND' || mode === 'outsource_issue') && supplierId
+              ? Number(supplierId)
+              : null,
           reference_no: referenceNo.trim() || null,
-          note: note.trim() || null,
+          note: finalNote || null,
           items,
         }),
       });
@@ -249,6 +499,8 @@ export const OperationsPage: React.FC = () => {
       void qc.invalidateQueries({ queryKey: ['transactions'] });
       setReferenceNo('');
       setNote('');
+      setSupplierId('');
+      setClientId('');
       setLines([makeEmptyLine(locations[0]?.id ?? '')]);
       setFeedback({
         type: 'ok',
@@ -263,40 +515,24 @@ export const OperationsPage: React.FC = () => {
     },
   });
 
-  const tabs: { id: TransactionType; label: string; desc: string }[] = [
-    { id: 'INBOUND', label: 'รับสินค้าเข้า (Inbound)', desc: 'รับสต็อกเข้าชั้นวาง พร้อมระบุ Lot/วันหมดอายุ' },
-    { id: 'OUTBOUND', label: 'เบิกสินค้าออก (Outbound)', desc: 'ตัดสต็อกจ่ายออก พร้อมแนะนำล็อต FEFO' },
-    { id: 'TRANSFER', label: 'โอนย้ายชั้นวาง (Transfer)', desc: 'ย้ายสินค้าระหว่างชั้นวางหรือข้ามคลัง' },
-    ...(isAdmin
-      ? [
-          {
-            id: 'ADJUSTMENT' as TransactionType,
-            label: 'ปรับปรุงยอดนับจริง (Adjustment)',
-            desc: 'ปรับสต็อกตามยอดตรวจนับจริง (เฉพาะ Admin)',
-          },
-        ]
-      : []),
-  ];
+  const submitButtonLabel =
+    mode === 'returns'
+      ? returnsAction === 'RETURN_IN'
+        ? 'ยืนยันรับคืนเข้าคลัง'
+        : 'ยืนยันย้ายเข้ากักกัน'
+      : meta.submitLabel;
 
   return (
     <div className="space-y-5">
-      {/* Segmented Open WebUI Pill Mode Switcher */}
+      {/* Dedicated Single-Mode Header Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5 rounded-2xl bg-neutral-100/90 dark:bg-[#212121] p-1.5 border border-neutral-200/80 dark:border-white/[0.08]">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => switchType(t.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-medium transition-colors ${
-                txType === t.id
-                  ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 shadow-2xs'
-                  : 'text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
+        <div>
+          <h2 className="text-base md:text-lg font-semibold text-neutral-900 dark:text-white">
+            {meta.title}
+          </h2>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            {meta.subtitle}
+          </p>
         </div>
 
         <button
@@ -307,6 +543,93 @@ export const OperationsPage: React.FC = () => {
           ดูประวัติเอกสารทั้งหมด →
         </button>
       </div>
+
+      {/* Mode-Specific Purpose Switchers */}
+      {mode === 'returns' && (
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center rounded-2xl bg-neutral-100/90 dark:bg-[#212121] p-1 border border-neutral-200/80 dark:border-white/[0.08]">
+            <button
+              type="button"
+              onClick={() => {
+                setReturnsAction('RETURN_IN');
+                setLines([makeEmptyLine(locations[0]?.id ?? '')]);
+              }}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+                returnsAction === 'RETURN_IN'
+                  ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 shadow-2xs'
+                  : 'text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
+              }`}
+            >
+              รับคืนเข้าคลัง
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setReturnsAction('HOLD_TRANSFER');
+                setLines([makeEmptyLine(locations[0]?.id ?? '')]);
+              }}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors ${
+                returnsAction === 'HOLD_TRANSFER'
+                  ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 shadow-2xs'
+                  : 'text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
+              }`}
+            >
+              ย้ายเข้าพื้นที่กักกัน / ชำรุด
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {RETURN_REASON_CHIPS.map((chip) => (
+              <button
+                key={chip}
+                type="button"
+                onClick={() => setNote(chip)}
+                className="rounded-full border border-neutral-200/80 dark:border-white/10 bg-white dark:bg-[#212121] px-2.5 py-1 text-[11px] text-neutral-600 hover:text-neutral-950 hover:border-neutral-300 dark:text-neutral-300 dark:hover:text-white transition-colors"
+              >
+                + {chip}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {mode === 'putaway' && putawayCandidates.length > 0 && (
+        <div className="owui-card p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold text-neutral-800 dark:text-neutral-100">
+              คิวสินค้าพร้อมจัดเก็บขึ้นชั้นวาง
+            </h3>
+            <span className="text-[11px] text-neutral-400">
+              คลิกเพื่อดึงเข้ารายการด้านล่างอัตโนมัติ
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {putawayCandidates.map((bal) => (
+              <button
+                key={bal.id}
+                type="button"
+                onClick={() => pickPutawayItem(bal)}
+                className="text-left rounded-xl border border-neutral-200/80 dark:border-white/[0.08] bg-neutral-50/70 dark:bg-[#171717] p-2.5 hover:border-teal-500/40 hover:bg-teal-500/5 transition-colors"
+              >
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-mono text-[11px] font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                    {bal.sku}
+                  </span>
+                  <span className="text-[10px] font-mono tabular-nums text-teal-700 dark:text-teal-400 whitespace-nowrap">
+                    {formatNumber(bal.quantity)} {bal.unit}
+                  </span>
+                </div>
+                <div className="text-[11px] text-neutral-500 truncate mt-0.5">
+                  {bal.product_name}
+                </div>
+                <div className="text-[10px] font-mono text-neutral-400 mt-1 truncate">
+                  {bal.warehouse_code} / {bal.bin_code}
+                  {bal.lot_number && bal.lot_number !== '-' ? ` · Lot ${bal.lot_number}` : ''}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Feedback Banner */}
       {feedback && (
@@ -347,17 +670,23 @@ export const OperationsPage: React.FC = () => {
       <div className="owui-card p-5 space-y-5">
         {/* Document Header Metadata */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pb-4 border-b border-neutral-200/80 dark:border-white/[0.07]">
-          {txType === 'INBOUND' && (
+          {(txType === 'INBOUND' || mode === 'outsource_issue') && (
             <div>
               <label className="block text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
-                รับสินค้าจากคู่ค้า (Supplier)
+                {mode === 'outsource_issue'
+                  ? 'บริษัทผู้รับจ้างผลิต (Outsource) *'
+                  : 'รับสินค้าจากคู่ค้า (Supplier)'}
               </label>
               <select
                 value={supplierId}
                 onChange={(e) => setSupplierId(e.target.value)}
                 className="owui-input"
               >
-                <option value="">-- ไม่ระบุคู่ค้า --</option>
+                <option value="">
+                  {mode === 'outsource_issue'
+                    ? '-- เลือกบริษัทผู้รับจ้าง --'
+                    : '-- ไม่ระบุคู่ค้า --'}
+                </option>
                 {suppliers.map((s) => (
                   <option key={s.id} value={String(s.id)}>
                     {s.code} — {s.name}
@@ -367,28 +696,62 @@ export const OperationsPage: React.FC = () => {
             </div>
           )}
 
+          {mode === 'dispatch' && (
+            <div>
+              <label className="block text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
+                ลูกค้า / แบรนด์ผู้รับสินค้า
+              </label>
+              <select
+                value={clientId}
+                onChange={(e) => setClientId(e.target.value)}
+                className="owui-input"
+              >
+                <option value="">-- ไม่ระบุลูกค้า --</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={String(c.id)}>
+                    {c.code} — {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
-              เลขที่เอกสารอ้างอิง (PO / ใบเบิก / Invoice)
+              {mode === 'outsource_issue'
+                ? 'เลขที่ใบจ้างผลิต / PO'
+                : mode === 'production_issue'
+                ? 'เลขที่ใบสั่งผลิต (WO / Job)'
+                : mode === 'dispatch'
+                ? 'เลขที่ใบส่งของ (DO / SO)'
+                : 'เลขที่เอกสารอ้างอิง (PO / ใบเบิก / Invoice)'}
             </label>
             <input
               type="text"
               value={referenceNo}
               onChange={(e) => setReferenceNo(e.target.value)}
-              placeholder="เช่น PO-2026-0045 หรือ REQ-012"
+              placeholder={meta.refPlaceholder}
               className="owui-input font-mono"
             />
           </div>
 
-          <div className={txType === 'INBOUND' ? '' : 'md:col-span-2'}>
+          <div
+            className={
+              txType === 'INBOUND' ||
+              mode === 'outsource_issue' ||
+              mode === 'dispatch'
+                ? ''
+                : 'md:col-span-2'
+            }
+          >
             <label className="block text-xs font-medium text-neutral-500 dark:text-neutral-400 mb-1">
-              หมายเหตุรายการ
+              หมายเหตุรายการ{mode === 'cycle_count' ? ' *' : ''}
             </label>
             <input
               type="text"
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              placeholder="ระบุรายละเอียดเพิ่มเติม (ถ้ามี)..."
+              placeholder={meta.notePlaceholder}
               className="owui-input"
             />
           </div>
@@ -396,10 +759,29 @@ export const OperationsPage: React.FC = () => {
 
         {/* Line Items List */}
         <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-neutral-900 dark:text-white">
-              รายการสินค้าในเอกสาร ({lines.length} แถว)
-            </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-white">
+                รายการสินค้าในเอกสาร ({lines.length} แถว)
+              </h3>
+              {(mode === 'production_issue' ||
+                mode === 'outsource_issue' ||
+                mode === 'dispatch') && (
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={showAllTypes}
+                    onChange={(e) => setShowAllTypes(e.target.checked)}
+                    className="rounded"
+                  />
+                  <span>
+                    {mode === 'dispatch'
+                      ? 'แสดงสินค้าที่ไม่ใช่ FG ด้วย'
+                      : 'แสดงสินค้าทุกประเภท (รวม FG)'}
+                  </span>
+                </label>
+              )}
+            </div>
             <button
               type="button"
               onClick={() =>
@@ -510,7 +892,23 @@ export const OperationsPage: React.FC = () => {
                         className="owui-input"
                       >
                         <option value="">-- เลือกสินค้า --</option>
-                        {products.map((p) => (
+                        {products
+                          .filter((p) => {
+                            if (showAllTypes || Number(line.product_id) === p.id) {
+                              return true;
+                            }
+                            if (
+                              mode === 'production_issue' ||
+                              mode === 'outsource_issue'
+                            ) {
+                              return p.item_type !== 'FG';
+                            }
+                            if (mode === 'dispatch') {
+                              return p.item_type === 'FG';
+                            }
+                            return true;
+                          })
+                          .map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.sku} —{' '}
                             {p.nickname || p.thai_name ? `[${p.nickname || p.thai_name}] ` : ''}
@@ -619,6 +1017,23 @@ export const OperationsPage: React.FC = () => {
                       </div>
                     )}
 
+                    {/* MFG Date on Inbound / Adjustment */}
+                    {(txType === 'INBOUND' || txType === 'ADJUSTMENT') && (
+                      <div className="md:col-span-2">
+                        <label className="block text-[11px] text-neutral-500 mb-1">
+                          วันผลิต (MFG)
+                        </label>
+                        <input
+                          type="date"
+                          value={line.mfg_date}
+                          onChange={(e) =>
+                            updateLine(line.key, { mfg_date: e.target.value })
+                          }
+                          className="owui-input text-xs"
+                        />
+                      </div>
+                    )}
+
                     {/* Expiry Date on Inbound */}
                     {txType === 'INBOUND' && (
                       <div className="md:col-span-2">
@@ -650,6 +1065,7 @@ export const OperationsPage: React.FC = () => {
                             onChange={(e) =>
                               updateLine(line.key, {
                                 counted_quantity: Number(e.target.value),
+                                calc_note: null,
                               })
                             }
                             className="owui-input tabular-nums"
@@ -661,6 +1077,48 @@ export const OperationsPage: React.FC = () => {
                               : line.counted_quantity - currentLocLotBalance}
                           </span>
                         </div>
+                        {selectedProduct && selectedProduct.units_per_box && (
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            {(() => {
+                              const pv = formatPackBreakdown(
+                                line.counted_quantity,
+                                selectedProduct.unit,
+                                selectedProduct.units_per_box,
+                                selectedProduct.box_unit_name,
+                                selectedProduct.boxes_per_carton,
+                                selectedProduct.carton_unit_name,
+                                selectedProduct.cartons_per_pallet,
+                                selectedProduct.pallet_unit_name
+                              );
+                              return pv ? (
+                                <span className="text-[10px] text-sky-700 dark:text-sky-400 tabular-nums">
+                                  ≈ {pv}
+                                </span>
+                              ) : null;
+                            })()}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (openCalcKey === line.key) {
+                                  setOpenCalcKey(null);
+                                } else {
+                                  setCalcCounts({
+                                    pallets: '',
+                                    layers: '',
+                                    cartons: '',
+                                    boxes: '',
+                                    rem: '',
+                                  });
+                                  setOpenCalcKey(line.key);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[10px] hover:bg-sky-500/20"
+                            >
+                              <Calculator className="w-3 h-3" />
+                              <span>คำนวณหน่วยบรรจุ</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="md:col-span-2">
@@ -675,49 +1133,53 @@ export const OperationsPage: React.FC = () => {
                           onChange={(e) =>
                             updateLine(line.key, {
                               quantity: Math.max(1, Number(e.target.value)),
+                              calc_note: null,
                             })
                           }
                           className="owui-input tabular-nums font-semibold"
                         />
-                        {selectedProduct &&
-                          (selectedProduct.units_per_box || selectedProduct.boxes_per_carton) && (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {selectedProduct.units_per_box && selectedProduct.units_per_box > 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateLine(line.key, {
-                                      quantity: line.quantity + selectedProduct.units_per_box!,
-                                    })
-                                  }
-                                  className="px-1.5 py-0.5 rounded bg-neutral-200/80 dark:bg-white/[0.08] text-[10px] font-mono hover:opacity-80"
-                                  title="เพิ่ม 1 กล่อง"
-                                >
-                                  +1 กล่อง ({selectedProduct.units_per_box})
-                                </button>
-                              )}
-                              {selectedProduct.boxes_per_carton && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const perCarton =
-                                      (selectedProduct.units_per_box || 1) *
-                                      selectedProduct.boxes_per_carton!;
-                                    updateLine(line.key, {
-                                      quantity: line.quantity + perCarton,
-                                    });
-                                  }}
-                                  className="px-1.5 py-0.5 rounded bg-neutral-200/80 dark:bg-white/[0.08] text-[10px] font-mono hover:opacity-80"
-                                  title="เพิ่ม 1 ลัง"
-                                >
-                                  +1 ลัง (
-                                  {(selectedProduct.units_per_box || 1) *
-                                    selectedProduct.boxes_per_carton}
-                                  )
-                                </button>
-                              )}
-                            </div>
-                          )}
+                        {selectedProduct && selectedProduct.units_per_box && (
+                          <div className="mt-1 space-y-1">
+                            {(() => {
+                              const pv = formatPackBreakdown(
+                                line.quantity,
+                                selectedProduct.unit,
+                                selectedProduct.units_per_box,
+                                selectedProduct.box_unit_name,
+                                selectedProduct.boxes_per_carton,
+                                selectedProduct.carton_unit_name,
+                                selectedProduct.cartons_per_pallet,
+                                selectedProduct.pallet_unit_name
+                              );
+                              return pv ? (
+                                <div className="text-[10px] text-sky-700 dark:text-sky-400 tabular-nums">
+                                  ≈ {pv}
+                                </div>
+                              ) : null;
+                            })()}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (openCalcKey === line.key) {
+                                  setOpenCalcKey(null);
+                                } else {
+                                  setCalcCounts({
+                                    pallets: '',
+                                    layers: '',
+                                    cartons: '',
+                                    boxes: '',
+                                    rem: '',
+                                  });
+                                  setOpenCalcKey(line.key);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-700 dark:text-sky-300 text-[10px] hover:bg-sky-500/20"
+                            >
+                              <Calculator className="w-3 h-3" />
+                              <span>คำนวณกล่อง/ลัง/เลท</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -742,6 +1204,156 @@ export const OperationsPage: React.FC = () => {
                       </div>
                     )}
                   </div>
+
+                  {/* Inline Multi-Tier + Ti×Hi Calculator */}
+                  {openCalcKey === line.key && selectedProduct && selectedProduct.units_per_box && (() => {
+                    const pBox = selectedProduct.units_per_box;
+                    const pBpc = selectedProduct.boxes_per_carton || 0;
+                    const pTi = selectedProduct.pallet_ti || 0;
+                    const pHi = selectedProduct.pallet_hi || 0;
+                    const pHasTiHi = pTi > 0 && pHi > 0;
+                    const pCpp = pHasTiHi ? pTi * pHi : selectedProduct.cartons_per_pallet || 0;
+                    const pCarton = pBpc > 0 ? pBox * pBpc : 0;
+                    const pLayer = pCarton > 0 && pHasTiHi ? pCarton * pTi : 0;
+                    const pPallet = pCarton > 0 && pCpp > 0 ? pCarton * pCpp : 0;
+                    const bLbl = selectedProduct.box_unit_name || 'กล่อง';
+                    const cLbl = selectedProduct.carton_unit_name || 'ลัง';
+                    const pLbl = selectedProduct.pallet_unit_name || 'เลท';
+
+                    const np = Number(calcCounts.pallets) || 0;
+                    const nl = Number(calcCounts.layers) || 0;
+                    const nc = Number(calcCounts.cartons) || 0;
+                    const nb = Number(calcCounts.boxes) || 0;
+                    const nr = Number(calcCounts.rem) || 0;
+                    const total =
+                      Math.round(
+                        (np * pPallet + nl * pLayer + nc * pCarton + nb * pBox + nr) * 10000
+                      ) / 10000;
+                    const noteBits: string[] = [];
+                    if (nr > 0) noteBits.push(`${formatNumber(nr)} ${selectedProduct.unit}`);
+                    if (nb > 0) noteBits.push(`${formatNumber(nb)} ${bLbl} × ${formatNumber(pBox)}`);
+                    if (pCarton > 0 && nc > 0) noteBits.push(`${formatNumber(nc)} ${cLbl} × ${formatNumber(pCarton)}`);
+                    if (pLayer > 0 && nl > 0) noteBits.push(`${formatNumber(nl)} ชั้น × ${formatNumber(pLayer)}`);
+                    if (pPallet > 0 && np > 0) noteBits.push(`${formatNumber(np)} ${pLbl} × ${formatNumber(pPallet)}`);
+                    if (noteBits.length === 0) noteBits.push(`0 ${selectedProduct.unit}`);
+                    const noteText = `${noteBits.join(' + ')} = ${formatNumber(total)} ${selectedProduct.unit}`;
+
+                    return (
+                      <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-3 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="font-medium text-sky-800 dark:text-sky-300">
+                            คำนวณตามหน่วยบรรจุ ({selectedProduct.sku})
+                          </span>
+                          <span className="font-mono text-[11px] text-sky-700 dark:text-sky-300 tabular-nums">
+                            {noteText}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                          <div>
+                            <label className="block text-[10px] text-neutral-500 mb-0.5">
+                              เศษ ({selectedProduct.unit})
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={calcCounts.rem}
+                              onChange={(e) => setCalcCounts((prev) => ({ ...prev, rem: e.target.value }))}
+                              placeholder="0"
+                              className="owui-input text-xs py-1.5 tabular-nums"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-neutral-500 mb-0.5">
+                              {bLbl} (×{formatNumber(pBox)})
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              value={calcCounts.boxes}
+                              onChange={(e) => setCalcCounts((prev) => ({ ...prev, boxes: e.target.value }))}
+                              placeholder="0"
+                              className="owui-input text-xs py-1.5 tabular-nums"
+                            />
+                          </div>
+                          {pCarton > 0 && (
+                            <div>
+                              <label className="block text-[10px] text-neutral-500 mb-0.5">
+                                {cLbl} (×{formatNumber(pCarton)})
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={calcCounts.cartons}
+                                onChange={(e) => setCalcCounts((prev) => ({ ...prev, cartons: e.target.value }))}
+                                placeholder="0"
+                                className="owui-input text-xs py-1.5 tabular-nums"
+                              />
+                            </div>
+                          )}
+                          {pLayer > 0 && (
+                            <div>
+                              <label className="block text-[10px] text-neutral-500 mb-0.5">
+                                ชั้น Ti (×{formatNumber(pTi)} {cLbl})
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={calcCounts.layers}
+                                onChange={(e) => setCalcCounts((prev) => ({ ...prev, layers: e.target.value }))}
+                                placeholder="0"
+                                className="owui-input text-xs py-1.5 tabular-nums"
+                              />
+                            </div>
+                          )}
+                          {pPallet > 0 && (
+                            <div>
+                              <label className="block text-[10px] text-neutral-500 mb-0.5">
+                                {pLbl} (×{formatNumber(pPallet)})
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={calcCounts.pallets}
+                                onChange={(e) => setCalcCounts((prev) => ({ ...prev, pallets: e.target.value }))}
+                                placeholder="0"
+                                className="owui-input text-xs py-1.5 tabular-nums"
+                              />
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setOpenCalcKey(null)}
+                            className="owui-btn-secondary text-xs py-1 px-2.5"
+                          >
+                            ยกเลิก
+                          </button>
+                          <button
+                            type="button"
+                            disabled={txType !== 'ADJUSTMENT' && total <= 0}
+                            onClick={() => {
+                              updateLine(
+                                line.key,
+                                txType === 'ADJUSTMENT'
+                                  ? { counted_quantity: total, calc_note: noteText }
+                                  : { quantity: total, calc_note: noteText }
+                              );
+                              setOpenCalcKey(null);
+                            }}
+                            className="owui-btn-primary text-xs py-1 px-3"
+                          >
+                            ใช้ยอด {formatNumber(total)} {selectedProduct.unit}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                  {line.calc_note && openCalcKey !== line.key && (
+                    <div className="text-[11px] text-sky-700 dark:text-sky-400 font-mono">
+                      วิธีนับ: {line.calc_note}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -764,10 +1376,10 @@ export const OperationsPage: React.FC = () => {
             className="owui-btn-primary px-6"
           >
             {!canCreateTx
-              ? 'คุณไม่มีสิทธิ์สร้างเอกสารสต็อก'
+              ? 'คุณไม่มีสิทธิ์บันทึกรายการในเมนูนี้'
               : submitMutation.isPending
                 ? 'กำลังบันทึกเอกสาร...'
-                : 'ยืนยันบันทึกเอกสารสต็อก'}
+                : submitButtonLabel}
           </button>
         </div>
       </div>

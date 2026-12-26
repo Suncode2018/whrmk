@@ -4,7 +4,7 @@ from sqlalchemy import func
 from sqlmodel import Session, or_, select
 
 from app.core.database import get_session
-from app.core.permissions import require_any_read, require_permission
+from app.core.permissions import OPERATION_MENU_KEYS, require_any_read, require_permission
 from app.models.entities import Client, Product, ProductionOrder, StockBalance, User
 from app.schemas.api_schemas import ClientCreate, ClientRead, ClientUpdate
 
@@ -57,7 +57,7 @@ def _build_client_read(session: Session, client: Client) -> ClientRead:
 @router.get("/api/clients", response_model=list[ClientRead])
 def list_clients(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(require_any_read("clients", "products", "orders", "inventory"))],
+    _user: Annotated[User, Depends(require_any_read("clients", "products", "orders", "inventory", *OPERATION_MENU_KEYS))],
     q: Optional[str] = Query(default=None),
     active_only: bool = Query(default=False),
 ) -> list[ClientRead]:

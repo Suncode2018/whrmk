@@ -14,7 +14,17 @@ from app.core.config import (
     validate_security_config,
 )
 from app.core.database import engine, init_db
-from app.routers import auth_users, clients, orders, product_config, products, stock, suppliers, warehouses
+from app.routers import (
+    auth_users,
+    clients,
+    orders,
+    product_config,
+    product_images,
+    products,
+    stock,
+    suppliers,
+    warehouses,
+)
 from app.seed import seed_initial_data
 
 logger = logging.getLogger("whrmk.app")
@@ -82,6 +92,7 @@ app.include_router(warehouses.router)
 app.include_router(suppliers.router)
 app.include_router(products.router)
 app.include_router(product_config.router)
+app.include_router(product_images.router)
 app.include_router(stock.router)
 
 

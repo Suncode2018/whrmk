@@ -127,6 +127,10 @@ class Product(SQLModel, table=True):
     boxes_per_carton: Optional[int] = Field(default=None)
     box_unit_name: str = Field(default="กล่อง", max_length=32)
     carton_unit_name: str = Field(default="ลัง", max_length=32)
+    cartons_per_pallet: Optional[int] = Field(default=None)
+    pallet_ti: Optional[int] = Field(default=None)
+    pallet_hi: Optional[int] = Field(default=None)
+    pallet_unit_name: str = Field(default="เลท", max_length=32)
     image_url: Optional[str] = Field(default=None, max_length=255)
     unit: str = Field(default="ชิ้น", max_length=32)
     cost_price: float = Field(default=0.0)
@@ -147,7 +151,9 @@ class StockBalance(SQLModel, table=True):
     product_id: int = Field(foreign_key="products.id", index=True)
     location_id: int = Field(foreign_key="locations.id", index=True)
     lot_number: str = Field(default="-", index=True, max_length=80)
+    mfg_date: Optional[date] = Field(default=None, index=True)
     expiry_date: Optional[date] = Field(default=None, index=True)
+    received_at: Optional[datetime] = Field(default=None)
     quantity: float = Field(default=0.0)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -247,3 +253,38 @@ class ProductComponent(SQLModel, table=True):
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
+
+
+class ProductImage(SQLModel, table=True):
+    __tablename__ = "product_images"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    product_id: int = Field(foreign_key="products.id", index=True)
+    file_name: str = Field(max_length=120)
+    thumb_name: str = Field(max_length=120)
+    tag: str = Field(default="PRODUCT", max_length=32)  # PRODUCT | CARTON_LABEL | DETAIL
+    caption: Optional[str] = Field(default=None, max_length=120)
+    is_primary: bool = Field(default=False, index=True)
+    sort_order: int = Field(default=0)
+    file_size: int = Field(default=0)
+    width: int = Field(default=0)
+    height: int = Field(default=0)
+    uploaded_by: Optional[int] = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class LotImage(SQLModel, table=True):
+    __tablename__ = "lot_images"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    product_id: int = Field(foreign_key="products.id", index=True)
+    lot_number: str = Field(default="-", index=True, max_length=80)
+    file_name: str = Field(max_length=120)
+    thumb_name: str = Field(max_length=120)
+    tag: str = Field(default="LOT_LABEL", max_length=32)  # LOT_LABEL | PALLET | COA
+    caption: Optional[str] = Field(default=None, max_length=120)
+    file_size: int = Field(default=0)
+    width: int = Field(default=0)
+    height: int = Field(default=0)
+    uploaded_by: Optional[int] = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utc_now)

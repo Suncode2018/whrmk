@@ -4,8 +4,16 @@ import type { MenuKey, PermissionAction, TokenResponse, User } from '../types';
 
 const MENU_PATH_ORDER: Array<{ key: MenuKey; path: string }> = [
   { key: 'dashboard', path: '/' },
+  { key: 'receiving', path: '/receiving' },
+  { key: 'putaway', path: '/putaway' },
+  { key: 'production_issue', path: '/production-issue' },
+  { key: 'outsource_issue', path: '/outsource-issue' },
+  { key: 'dispatch', path: '/dispatch' },
+  { key: 'transfer', path: '/transfer' },
+  { key: 'returns', path: '/returns' },
+  { key: 'cycle_count', path: '/cycle-count' },
+  { key: 'summary', path: '/summary' },
   { key: 'orders', path: '/orders' },
-  { key: 'operations', path: '/operations' },
   { key: 'inventory', path: '/inventory' },
   { key: 'ledger', path: '/ledger' },
   { key: 'clients', path: '/clients' },

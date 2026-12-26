@@ -1,15 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { Download, Search } from 'lucide-react';
+import { Download, Search, X } from 'lucide-react';
 import { apiFetch } from '../api/client';
+import { SearchHistoryDropdown } from '../components/SearchHistoryDropdown';
+import { useAuth } from '../context/AuthContext';
+import { filterHistoryItems, useSearchHistory } from '../hooks/useSearchHistory';
 import type { Client, ExpiryStatus, ItemType, StockBalance, Warehouse } from '../types';
-import { exportToCsv, formatCurrency, formatDate, formatNumber, formatPackBreakdown } from '../utils/format';
+import {
+  exportToCsv,
+  formatCurrency,
+  formatDate,
+  formatItemTypeLabel,
+  formatNumber,
+  formatPackBreakdown,
+  formatPackTooltip,
+} from '../utils/format';
 
 const ITEM_TYPE_META: Record<ItemType, { label: string; cls: string }> = {
   FG: { label: 'FG', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' },
   RM: { label: 'RM', cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-400' },
-  PKG: { label: 'PKG', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-400' },
+  PKG: { label: 'PK', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-400' },
   SEMI: { label: 'SEMI', cls: 'bg-purple-500/15 text-purple-700 dark:text-purple-400' },
   BULK: { label: 'BULK', cls: 'bg-neutral-500/15 text-neutral-700 dark:text-neutral-300' },
 };
@@ -34,6 +45,12 @@ const EXPIRY_BADGE: Record<ExpiryStatus, { label: string; cls: string }> = {
 };
 
 export const InventoryPage: React.FC = () => {
+  const { user } = useAuth();
+  const searchHistory = useSearchHistory('inventory', user?.username);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [highlightIdx, setHighlightIdx] = useState(-1);
   const [searchParams] = useSearchParams();
   const [q, setQ] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
@@ -75,6 +92,26 @@ export const InventoryPage: React.FC = () => {
 
   const totalUnits = balances.reduce((acc, b) => acc + b.quantity, 0);
   const totalValue = balances.reduce((acc, b) => acc + b.quantity * b.cost_price, 0);
+
+  useEffect(() => {
+    const trimmed = debouncedQ.trim();
+    if (trimmed.length < 2 || isLoading || balances.length === 0) return;
+    const timer = window.setTimeout(() => {
+      searchHistory.recordSearch(trimmed, balances.length);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [debouncedQ, isLoading, balances.length, searchHistory.recordSearch]);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setHistoryOpen(false);
+        setHighlightIdx(-1);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    return () => document.removeEventListener('mousedown', onOutside);
+  }, []);
 
   const handleExport = () => {
     exportToCsv(
@@ -138,14 +175,84 @@ export const InventoryPage: React.FC = () => {
 
       {/* Filters */}
       <div className="flex flex-col md:flex-row gap-3">
-        <div className="relative flex-1">
+        <div ref={searchBoxRef} className="relative flex-1">
           <Search className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400" />
           <input
+            ref={searchInputRef}
             type="text"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onFocus={() => setHistoryOpen(true)}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setHistoryOpen(true);
+              setHighlightIdx(-1);
+            }}
+            onKeyDown={(e) => {
+              const filtered = filterHistoryItems(searchHistory.items, q);
+              if (e.key === 'ArrowDown' && filtered.length > 0) {
+                e.preventDefault();
+                setHistoryOpen(true);
+                setHighlightIdx((prev) => (prev + 1) % filtered.length);
+              } else if (e.key === 'ArrowUp' && filtered.length > 0) {
+                e.preventDefault();
+                setHistoryOpen(true);
+                setHighlightIdx((prev) => (prev <= 0 ? filtered.length - 1 : prev - 1));
+              } else if (e.key === 'Enter') {
+                if (historyOpen && highlightIdx >= 0 && filtered[highlightIdx]) {
+                  e.preventDefault();
+                  const chosen = filtered[highlightIdx].query;
+                  setQ(chosen);
+                  setDebouncedQ(chosen);
+                  searchHistory.recordSearch(chosen);
+                  setHistoryOpen(false);
+                  setHighlightIdx(-1);
+                } else {
+                  setDebouncedQ(q);
+                  if (q.trim().length >= 2 && balances.length > 0) {
+                    searchHistory.recordSearch(q.trim(), balances.length);
+                  }
+                  setHistoryOpen(false);
+                  setHighlightIdx(-1);
+                }
+              } else if (e.key === 'Escape') {
+                setHistoryOpen(false);
+                setHighlightIdx(-1);
+              }
+            }}
             placeholder="ค้นหาด้วย SKU, ชื่อย่อ, ชื่อสินค้า, เลข Lot, บาร์โค้ด หรือรหัสชั้นวาง (Bin)..."
-            className="owui-pill-input pl-11"
+            className="owui-pill-input pl-11 pr-10"
+          />
+          {q && (
+            <button
+              type="button"
+              aria-label="ล้างคำค้นหา"
+              onClick={() => {
+                setQ('');
+                setDebouncedQ('');
+                setHighlightIdx(-1);
+                searchInputRef.current?.focus();
+              }}
+              className="absolute right-3.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-neutral-400 hover:text-neutral-700 hover:bg-neutral-200/70 dark:hover:text-white dark:hover:bg-white/10 transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+          <SearchHistoryDropdown
+            open={historyOpen}
+            items={searchHistory.items}
+            currentQuery={q}
+            highlightIndex={highlightIdx}
+            onHighlight={setHighlightIdx}
+            onSelect={(chosen) => {
+              setQ(chosen);
+              setDebouncedQ(chosen);
+              searchHistory.recordSearch(chosen);
+              setHistoryOpen(false);
+              setHighlightIdx(-1);
+            }}
+            onTogglePin={searchHistory.togglePin}
+            onRemove={searchHistory.removeItem}
+            onClear={searchHistory.clearHistory}
           />
         </div>
 
@@ -182,7 +289,7 @@ export const InventoryPage: React.FC = () => {
         >
           <option value="ALL">ทุกประเภท</option>
           <option value="RM">RM</option>
-          <option value="PKG">PKG</option>
+          <option value="PKG">PK</option>
           <option value="FG">FG</option>
           <option value="SEMI">SEMI</option>
           <option value="BULK">BULK</option>
@@ -258,7 +365,7 @@ export const InventoryPage: React.FC = () => {
                             <img
                               src={b.image_url}
                               alt={b.product_name}
-                              className="w-8 h-8 rounded-lg object-cover shrink-0 bg-neutral-100"
+                              className="w-12 h-12 rounded-xl object-cover shrink-0 bg-neutral-100 border border-neutral-200/80 dark:border-white/[0.08]"
                             />
                           )}
                           <div>
@@ -280,7 +387,7 @@ export const InventoryPage: React.FC = () => {
                                     <span
                                       className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-medium ${ITEM_TYPE_META[b.item_type || 'FG'].cls}`}
                                     >
-                                      {b.item_type || 'FG'}
+                                      {formatItemTypeLabel(b.item_type || 'FG')}
                                     </span>
                                   </div>
                                   {shortTitle && (
@@ -325,10 +432,27 @@ export const InventoryPage: React.FC = () => {
                             b.units_per_box,
                             b.box_unit_name,
                             b.boxes_per_carton,
-                            b.carton_unit_name
+                            b.carton_unit_name,
+                            b.cartons_per_pallet,
+                            b.pallet_unit_name
+                          );
+                          const tip = formatPackTooltip(
+                            b.quantity,
+                            b.unit,
+                            b.units_per_box,
+                            b.box_unit_name,
+                            b.boxes_per_carton,
+                            b.carton_unit_name,
+                            b.cartons_per_pallet,
+                            b.pallet_unit_name,
+                            b.pallet_ti,
+                            b.pallet_hi
                           );
                           return breakdown ? (
-                            <div className="text-[11px] font-normal text-neutral-500">
+                            <div
+                              className="text-[11px] font-normal text-sky-700 dark:text-sky-400"
+                              title={tip}
+                            >
                               ≈ {breakdown}
                             </div>
                           ) : null;

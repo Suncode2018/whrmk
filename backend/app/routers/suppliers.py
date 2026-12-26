@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, or_, select
 
 from app.core.database import get_session
-from app.core.permissions import require_any_read, require_permission
+from app.core.permissions import OPERATION_MENU_KEYS, require_any_read, require_permission
 from app.models.entities import Supplier, User
 from app.schemas.api_schemas import SupplierCreate, SupplierRead, SupplierUpdate
 
@@ -13,7 +13,7 @@ router = APIRouter(tags=["Suppliers"])
 @router.get("/api/suppliers", response_model=list[SupplierRead])
 def list_suppliers(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(require_any_read("suppliers", "operations", "products"))],
+    _user: Annotated[User, Depends(require_any_read("suppliers", "products", *OPERATION_MENU_KEYS))],
     q: Optional[str] = Query(default=None),
     active_only: bool = Query(default=False),
 ) -> list[SupplierRead]:

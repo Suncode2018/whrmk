@@ -76,6 +76,8 @@ def _get_or_create_balance(
     location_id: int,
     lot_number: str,
     expiry_date: Optional[date],
+    mfg_date: Optional[date] = None,
+    received_at: Optional[datetime] = None,
 ) -> StockBalance:
     balance = _select_balance(
         session, product_id, location_id, lot_number, lock=True
@@ -85,13 +87,20 @@ def _get_or_create_balance(
             product_id=product_id,
             location_id=location_id,
             lot_number=lot_number,
+            mfg_date=mfg_date,
             expiry_date=expiry_date,
+            received_at=received_at or datetime.now(timezone.utc),
             quantity=0,
         )
         session.add(balance)
         session.flush()
-    elif expiry_date is not None and balance.expiry_date is None:
-        balance.expiry_date = expiry_date
+    else:
+        if expiry_date is not None and balance.expiry_date is None:
+            balance.expiry_date = expiry_date
+        if mfg_date is not None and balance.mfg_date is None:
+            balance.mfg_date = mfg_date
+        if balance.received_at is None:
+            balance.received_at = received_at or datetime.now(timezone.utc)
     return balance
 
 
@@ -168,10 +177,18 @@ def create_stock_transaction(
                 raise HTTPException(status_code=404, detail="ไม่พบชั้นวางปลายทาง")
 
             balance = _get_or_create_balance(
-                session, product.id, loc.id, lot_no, item.expiry_date  # type: ignore[arg-type]
+                session,
+                product.id,  # type: ignore[arg-type]
+                loc.id,  # type: ignore[arg-type]
+                lot_no,
+                item.expiry_date,
+                mfg_date=item.mfg_date,
+                received_at=now,
             )
             if item.expiry_date is not None:
                 balance.expiry_date = item.expiry_date
+            if item.mfg_date is not None:
+                balance.mfg_date = item.mfg_date
             balance.quantity = round(balance.quantity + item.quantity, 4)
             balance.updated_at = now
 
@@ -217,6 +234,15 @@ def create_stock_transaction(
                 raise HTTPException(
                     status_code=400,
                     detail=f"สต็อกไม่เพียงพอสำหรับ {product.sku} (Lot: {lot_no}) คงเหลือ {available} {product.unit} แต่ต้องการเบิก {item.quantity} {product.unit}",
+                )
+            if balance.expiry_date is not None and balance.expiry_date < date.today():
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"ห้ามเบิก/จัดส่ง Lot หมดอายุ: {product.sku} "
+                        f"(Lot: {lot_no}, หมดอายุ {balance.expiry_date.isoformat()}) "
+                        "กรุณาย้ายเข้าพื้นที่กักกันหรือปรับยอดแทน"
+                    ),
                 )
             balance.quantity = round(balance.quantity - item.quantity, 4)
             balance.updated_at = now
@@ -279,6 +305,8 @@ def create_stock_transaction(
                 dst_loc.id,  # type: ignore[arg-type]
                 lot_no,
                 src_balance.expiry_date,
+                mfg_date=src_balance.mfg_date,
+                received_at=src_balance.received_at,
             )
             dst_balance.quantity = round(dst_balance.quantity + item.quantity, 4)
             dst_balance.updated_at = now
@@ -311,10 +339,18 @@ def create_stock_transaction(
                 raise HTTPException(status_code=404, detail="ไม่พบตำแหน่งชั้นวาง")
 
             balance = _get_or_create_balance(
-                session, product.id, loc.id, lot_no, item.expiry_date  # type: ignore[arg-type]
+                session,
+                product.id,  # type: ignore[arg-type]
+                loc.id,  # type: ignore[arg-type]
+                lot_no,
+                item.expiry_date,
+                mfg_date=item.mfg_date,
+                received_at=now,
             )
             if item.expiry_date is not None:
                 balance.expiry_date = item.expiry_date
+            if item.mfg_date is not None:
+                balance.mfg_date = item.mfg_date
 
             if item.counted_quantity is not None:
                 if item.counted_quantity < 0:
@@ -457,12 +493,20 @@ def suggest_fefo_picks(
 
     rows = session.exec(stmt).all()
 
-    # Sort FEFO: items with expiry_date first (earliest expiry first), then non-expiring items
+    # Safety guard: never auto-suggest expired lots for picking
+    today = date.today()
+    pickable_rows = [
+        r for r in rows if r[0].expiry_date is None or r[0].expiry_date >= today
+    ]
+
+    # Sort FEFO: items with expiry_date first (earliest expiry first), then MFG/received date
     sorted_rows = sorted(
-        rows,
+        pickable_rows,
         key=lambda r: (
             r[0].expiry_date is None,
             r[0].expiry_date or date.max,
+            r[0].mfg_date or date.max,
+            r[0].received_at or r[0].updated_at,
             r[0].id or 0,
         ),
     )

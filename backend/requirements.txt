@@ -8,6 +8,7 @@ google-auth==2.63.7
 h11==0.16.0
 idna==3.22
 opentelemetry-api==1.46.2
+pillow==13.0.0
 pydantic==2.14.4
 pydantic_core==2.50.5
 PyJWT==2.15.1

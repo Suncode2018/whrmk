@@ -66,6 +66,10 @@ def _ensure_additive_migrations() -> None:
             ("boxes_per_carton", "INTEGER"),
             ("box_unit_name", "VARCHAR(32) NOT NULL DEFAULT 'กล่อง'"),
             ("carton_unit_name", "VARCHAR(32) NOT NULL DEFAULT 'ลัง'"),
+            ("cartons_per_pallet", "INTEGER"),
+            ("pallet_ti", "INTEGER"),
+            ("pallet_hi", "INTEGER"),
+            ("pallet_unit_name", "VARCHAR(32) NOT NULL DEFAULT 'เลท'"),
             ("image_url", "VARCHAR(255)"),
         ]
         with engine.begin() as conn:
@@ -88,6 +92,134 @@ def _ensure_additive_migrations() -> None:
                 if col_name not in tx_item_cols:
                     conn.execute(
                         text(f"ALTER TABLE stock_transaction_items ADD COLUMN {col_name} {col_sql}")
+                    )
+
+    if "stock_balances" in tables:
+        sb_cols = {col["name"] for col in inspector.get_columns("stock_balances")}
+        sb_additions = [
+            ("mfg_date", "DATE"),
+            ("received_at", "DATETIME"),
+        ]
+        with engine.begin() as conn:
+            for col_name, col_sql in sb_additions:
+                if col_name not in sb_cols:
+                    conn.execute(
+                        text(f"ALTER TABLE stock_balances ADD COLUMN {col_name} {col_sql}")
+                    )
+
+    if "user_menu_permissions" in tables:
+        with engine.begin() as conn:
+            legacy_rows = conn.execute(
+                text(
+                    "SELECT user_id, can_read, can_create "
+                    "FROM user_menu_permissions WHERE menu_key = 'operations'"
+                )
+            ).fetchall()
+            if legacy_rows:
+                new_op_keys = (
+                    "receiving",
+                    "putaway",
+                    "production_issue",
+                    "outsource_issue",
+                    "dispatch",
+                    "transfer",
+                    "returns",
+                )
+                for user_id, can_read, can_create in legacy_rows:
+                    existing_keys = {
+                        r[0]
+                        for r in conn.execute(
+                            text(
+                                "SELECT menu_key FROM user_menu_permissions "
+                                "WHERE user_id = :uid"
+                            ),
+                            {"uid": user_id},
+                        ).fetchall()
+                    }
+                    has_any_new_op = any(k in existing_keys for k in new_op_keys)
+                    if not has_any_new_op:
+                        for k in new_op_keys:
+                            conn.execute(
+                                text(
+                                    "INSERT INTO user_menu_permissions "
+                                    "(user_id, menu_key, can_read, can_create, can_update) "
+                                    "VALUES (:uid, :mkey, :cr, :cc, :cu)"
+                                ),
+                                {
+                                    "uid": user_id,
+                                    "mkey": k,
+                                    "cr": bool(can_read),
+                                    "cc": bool(can_create),
+                                    "cu": False,
+                                },
+                            )
+                    if "summary" not in existing_keys:
+                        conn.execute(
+                            text(
+                                "INSERT INTO user_menu_permissions "
+                                "(user_id, menu_key, can_read, can_create, can_update) "
+                                "VALUES (:uid, 'summary', :cr, :cc, :cu)"
+                            ),
+                            {
+                                "uid": user_id,
+                                "cr": bool(can_read),
+                                "cc": False,
+                                "cu": False,
+                            },
+                        )
+                    conn.execute(
+                        text(
+                            "DELETE FROM user_menu_permissions "
+                            "WHERE user_id = :uid AND menu_key = 'operations'"
+                        ),
+                        {"uid": user_id},
+                    )
+
+            outbound_rows = conn.execute(
+                text(
+                    "SELECT user_id, can_read, can_create "
+                    "FROM user_menu_permissions WHERE menu_key = 'outbound'"
+                )
+            ).fetchall()
+            if outbound_rows:
+                split_outbound_keys = (
+                    "production_issue",
+                    "outsource_issue",
+                    "dispatch",
+                )
+                for user_id, can_read, can_create in outbound_rows:
+                    existing_keys = {
+                        r[0]
+                        for r in conn.execute(
+                            text(
+                                "SELECT menu_key FROM user_menu_permissions "
+                                "WHERE user_id = :uid"
+                            ),
+                            {"uid": user_id},
+                        ).fetchall()
+                    }
+                    for k in split_outbound_keys:
+                        if k not in existing_keys:
+                            conn.execute(
+                                text(
+                                    "INSERT INTO user_menu_permissions "
+                                    "(user_id, menu_key, can_read, can_create, can_update) "
+                                    "VALUES (:uid, :mkey, :cr, :cc, :cu)"
+                                ),
+                                {
+                                    "uid": user_id,
+                                    "mkey": k,
+                                    "cr": bool(can_read),
+                                    "cc": bool(can_create),
+                                    "cu": False,
+                                },
+                            )
+                    conn.execute(
+                        text(
+                            "DELETE FROM user_menu_permissions "
+                            "WHERE user_id = :uid AND menu_key = 'outbound'"
+                        ),
+                        {"uid": user_id},
                     )
 
 
