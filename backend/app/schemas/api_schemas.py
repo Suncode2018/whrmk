@@ -676,3 +676,182 @@ class ProductPackagingUpdate(BaseModel):
     pallet_ti: Optional[int] = Field(default=None, ge=1, le=10_000)
     pallet_hi: Optional[int] = Field(default=None, ge=1, le=1_000)
     pallet_unit_name: Optional[str] = Field(default=None, min_length=1, max_length=32)
+
+
+# --- 2-Stage Inbound Receiving Orders ---
+class InboundOrderLineCreate(BaseModel):
+    product_id: int
+    ordered_qty: float = Field(gt=0, le=100_000_000)
+    unit_price: float = Field(default=0.0, ge=0, le=100_000_000)
+    supplier_product_code: Optional[str] = Field(default=None, max_length=80)
+    ana_no: Optional[str] = Field(default=None, max_length=80)
+    production_lot_no: Optional[str] = Field(default=None, max_length=80)
+    calc_note: Optional[str] = Field(default=None, max_length=200)
+
+
+class InboundOrderCreate(BaseModel):
+    receive_type: str = Field(max_length=12)  # RM | PKG | SEMI | FG
+    source_mode: str = Field(max_length=20)  # EXISTING_PO | NEW_PO | PRODUCTION
+    warehouse_id: int
+    supplier_id: Optional[int] = None
+    reference_no: Optional[str] = Field(default=None, max_length=80)
+    supplier_doc_no: Optional[str] = Field(default=None, max_length=80)
+    document_date: date
+    vat_percent: float = Field(default=0.0, ge=0, le=100)
+    formula_code: Optional[str] = Field(default=None, max_length=80)
+    formula_name: Optional[str] = Field(default=None, max_length=160)
+    production_sender: Optional[str] = Field(default=None, max_length=120)
+    remark: Optional[str] = Field(default=None, max_length=500)
+    lines: list[InboundOrderLineCreate] = Field(min_length=1, max_length=200)
+
+
+class InboundReceiveConfirm(BaseModel):
+    request_id: str = Field(min_length=8, max_length=80)
+    line_id: int
+    location_id: int
+    quantity: float = Field(gt=0, le=100_000_000)
+    lot_number: Optional[str] = Field(default=None, max_length=80)
+    mfg_date: Optional[date] = None
+    expiry_date: Optional[date] = None
+    note: Optional[str] = Field(default=None, max_length=300)
+
+
+class InboundCancelRequest(BaseModel):
+    reason: Optional[str] = Field(default=None, max_length=255)
+
+
+class InboundOrderLineRead(BaseModel):
+    id: int
+    inbound_order_id: int
+    product_id: int
+    sku: str
+    product_name: str
+    product_nickname: Optional[str] = None
+    item_type: str
+    unit: str
+    barcode: Optional[str] = None
+    track_lot_expiry: bool = False
+    units_per_box: Optional[int] = None
+    boxes_per_carton: Optional[int] = None
+    box_unit_name: str = "กล่อง"
+    carton_unit_name: str = "ลัง"
+    cartons_per_pallet: Optional[int] = None
+    pallet_ti: Optional[int] = None
+    pallet_hi: Optional[int] = None
+    pallet_unit_name: str = "เลท"
+    supplier_product_code: Optional[str] = None
+    ordered_qty: float
+    received_qty: float
+    remaining_qty: float
+    unit_price: float
+    line_total: float
+    ana_no: Optional[str] = None
+    production_lot_no: Optional[str] = None
+    calc_note: Optional[str] = None
+
+
+class InboundReceiptRead(BaseModel):
+    id: int
+    inbound_order_id: int
+    line_id: int
+    request_id: str
+    stock_transaction_id: int
+    doc_no: str
+    product_id: int
+    sku: str
+    product_name: str
+    unit: str
+    location_id: int
+    warehouse_code: str
+    zone: str
+    bin_code: str
+    quantity: float
+    lot_number: str
+    mfg_date: Optional[date] = None
+    expiry_date: Optional[date] = None
+    received_by: int
+    received_by_name: str
+    received_at: datetime
+
+
+class InboundStagingLocationRead(BaseModel):
+    id: int
+    warehouse_id: int
+    zone: str
+    bin_code: str
+    description: Optional[str] = None
+
+
+class InboundOrderListItem(BaseModel):
+    id: int
+    receive_no: str
+    receive_type: str
+    source_mode: str
+    warehouse_id: int
+    warehouse_code: str
+    warehouse_name: str
+    supplier_id: Optional[int] = None
+    supplier_name: str
+    reference_no: str
+    supplier_doc_no: Optional[str] = None
+    document_date: date
+    vat_percent: float
+    subtotal: float
+    vat_amount: float
+    grand_total: float
+    total_lines: int
+    total_ordered_qty: float
+    total_received_qty: float
+    status: str
+    is_cancelled: bool
+    can_cancel: bool
+    cancel_block_reason: Optional[str] = None
+    created_by: int
+    created_by_name: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class InboundOrderListResponse(BaseModel):
+    total: int
+    page: int
+    page_size: int
+    counts: dict[str, int]
+    tab_counts: dict[str, int]
+    data: list[InboundOrderListItem]
+
+
+class InboundOrderDetailRead(BaseModel):
+    id: int
+    receive_no: str
+    receive_type: str
+    source_mode: str
+    warehouse_id: int
+    warehouse_code: str
+    warehouse_name: str
+    supplier_id: Optional[int] = None
+    supplier_name: str
+    reference_no: str
+    supplier_doc_no: Optional[str] = None
+    document_date: date
+    vat_percent: float
+    subtotal: float
+    vat_amount: float
+    grand_total: float
+    formula_code: Optional[str] = None
+    formula_name: Optional[str] = None
+    production_sender: Optional[str] = None
+    remark: Optional[str] = None
+    status: str
+    is_cancelled: bool
+    can_cancel: bool
+    cancel_block_reason: Optional[str] = None
+    cancel_reason: Optional[str] = None
+    cancelled_at: Optional[datetime] = None
+    created_by: int
+    created_by_name: str
+    created_at: datetime
+    updated_at: datetime
+    lines: list[InboundOrderLineRead]
+    receipts: list[InboundReceiptRead]
+    staging_locations: list[InboundStagingLocationRead]

@@ -1,6 +1,14 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Pin, RotateCcw } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  GripVertical,
+  Lock,
+  Pin,
+  RotateCcw,
+  Unlock,
+} from 'lucide-react';
 import { MENU_GROUP_ORDER, NAV_ITEMS } from '../config/navItems';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -28,10 +36,36 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
     [isAdmin, can]
   );
 
-  const { rankedMenus, togglePin, clearPins } = useFrequentMenus(
-    user?.username,
-    allowedMenus
+  const [isPinUnlocked, setIsPinUnlocked] = useState(false);
+  const [draggingPath, setDraggingPath] = useState<string | null>(null);
+  const [dragOverPath, setDragOverPath] = useState<string | null>(null);
+
+  const { rankedMenus, togglePin, reorderPinned, movePinned, clearPins } =
+    useFrequentMenus(user?.username, allowedMenus);
+
+  const pinnedMenus = useMemo(
+    () => rankedMenus.filter((m) => m.pinned),
+    [rankedMenus]
   );
+
+  useEffect(() => {
+    if (pinnedMenus.length < 2 && isPinUnlocked) {
+      setIsPinUnlocked(false);
+    }
+  }, [pinnedMenus.length, isPinUnlocked]);
+
+  useEffect(() => {
+    if (!isPinUnlocked) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsPinUnlocked(false);
+        setDraggingPath(null);
+        setDragOverPath(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isPinUnlocked]);
 
   if (rankedMenus.length === 0) {
     return (
@@ -42,7 +76,6 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
   }
 
   const rankedByPath = new Map(rankedMenus.map((m) => [m.to, m]));
-  const pinnedMenus = rankedMenus.filter((m) => m.pinned);
 
   const groupedSections = MENU_GROUP_ORDER.map((group) => ({
     group,
@@ -96,7 +129,7 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
     return null;
   };
 
-  const renderTile = (item: RankedNavItem) => {
+  const renderTile = (item: RankedNavItem, isPinnedSection = false) => {
     const Icon = item.icon;
     const badge = getContextBadge(item.to);
     const relVisit = formatRelativeVisit(item.lastUsedAt);
@@ -107,19 +140,90 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
           }`
         : `${item.label} — ${item.shortDesc}`;
 
+    const isDraggable = isPinnedSection && isPinUnlocked;
+    const isDragging = draggingPath === item.to;
+    const isDragOver = dragOverPath === item.to && draggingPath !== item.to;
+    const pinIdx = isPinnedSection
+      ? pinnedMenus.findIndex((p) => p.to === item.to)
+      : -1;
+
     return (
       <div
         key={item.to}
-        className="group relative owui-card hover:border-neutral-300 dark:hover:border-white/20 hover:shadow-xs transition-all"
+        draggable={isDraggable}
+        onDragStart={
+          isDraggable
+            ? (e) => {
+                setDraggingPath(item.to);
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', item.to);
+              }
+            : undefined
+        }
+        onDragOver={
+          isDraggable
+            ? (e) => {
+                if (!draggingPath || draggingPath === item.to) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                setDragOverPath(item.to);
+              }
+            : undefined
+        }
+        onDragLeave={
+          isDraggable
+            ? () => {
+                if (dragOverPath === item.to) setDragOverPath(null);
+              }
+            : undefined
+        }
+        onDrop={
+          isDraggable
+            ? (e) => {
+                e.preventDefault();
+                const from =
+                  draggingPath || e.dataTransfer.getData('text/plain');
+                if (from && from !== item.to) {
+                  reorderPinned(from, item.to);
+                }
+                setDraggingPath(null);
+                setDragOverPath(null);
+              }
+            : undefined
+        }
+        onDragEnd={
+          isDraggable
+            ? () => {
+                setDraggingPath(null);
+                setDragOverPath(null);
+              }
+            : undefined
+        }
+        className={`group relative owui-card transition-all ${
+          isDraggable
+            ? `cursor-grab active:cursor-grabbing border-dashed select-none ${
+                isDragOver
+                  ? 'border-amber-500 ring-2 ring-amber-500/45 bg-amber-500/10'
+                  : 'border-amber-500/45 bg-amber-500/[0.03]'
+              } ${isDragging ? 'opacity-45' : ''}`
+            : 'hover:border-neutral-300 dark:hover:border-white/20 hover:shadow-xs'
+        }`}
       >
         <button
           type="button"
-          onClick={() => navigate(item.to)}
-          title={tooltip}
-          className="w-full h-full p-5 flex flex-col items-center justify-center text-center min-h-[126px] rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 dark:focus-visible:ring-white/25"
+          onClick={() => {
+            if (isDraggable) return;
+            navigate(item.to);
+          }}
+          title={isDraggable ? 'ลากเพื่อสลับลำดับเมนู' : tooltip}
+          className={`w-full h-full p-5 flex flex-col items-center justify-center text-center min-h-[126px] rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/20 dark:focus-visible:ring-white/25 ${
+            isDraggable ? 'cursor-grab active:cursor-grabbing pb-8' : ''
+          }`}
         >
           <div
-            className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${item.iconBg}`}
+            className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 transition-transform duration-150 ${
+              isDraggable ? '' : 'group-hover:scale-105'
+            } ${item.iconBg}`}
           >
             <Icon className="w-6 h-6" />
           </div>
@@ -131,12 +235,21 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
           </div>
         </button>
 
-        {badge && (
+        {isDraggable ? (
           <span
-            className={`pointer-events-none absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full text-[10px] font-medium tabular-nums ${badge.cls}`}
+            className="pointer-events-none absolute top-2.5 left-2.5 p-1 text-amber-600/80 dark:text-amber-400/80"
+            aria-hidden="true"
           >
-            {badge.label}
+            <GripVertical className="w-3.5 h-3.5" />
           </span>
+        ) : (
+          badge && (
+            <span
+              className={`pointer-events-none absolute top-2.5 left-2.5 px-2 py-0.5 rounded-full text-[10px] font-medium tabular-nums ${badge.cls}`}
+            >
+              {badge.label}
+            </span>
+          )
         )}
 
         <button
@@ -168,6 +281,35 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
             </span>
           )}
         </button>
+
+        {isDraggable && (
+          <div className="absolute inset-x-0 bottom-2 flex items-center justify-center gap-2">
+            <button
+              type="button"
+              disabled={pinIdx <= 0}
+              onClick={(e) => {
+                e.stopPropagation();
+                movePinned(item.to, -1);
+              }}
+              title="เลื่อนไปทางซ้าย"
+              className="rounded-md bg-white/90 dark:bg-[#2a2a2a] border border-amber-500/30 p-1 text-neutral-600 dark:text-neutral-300 hover:text-amber-700 disabled:opacity-30 disabled:pointer-events-none"
+            >
+              <ArrowLeft className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              disabled={pinIdx >= pinnedMenus.length - 1}
+              onClick={(e) => {
+                e.stopPropagation();
+                movePinned(item.to, 1);
+              }}
+              title="เลื่อนไปทางขวา"
+              className="rounded-md bg-white/90 dark:bg-[#2a2a2a] border border-amber-500/30 p-1 text-neutral-600 dark:text-neutral-300 hover:text-amber-700 disabled:opacity-30 disabled:pointer-events-none"
+            >
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+        )}
       </div>
     );
   };
@@ -190,18 +332,52 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
                 ({pinnedMenus.length})
               </span>
             </div>
-            <button
-              type="button"
-              onClick={clearPins}
-              title="ล้างเมนูที่ปักหมุดทั้งหมด (คืนกลับเข้าหมวดเดิม)"
-              className="inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>ล้างปักหมุด</span>
-            </button>
+            <div className="flex items-center gap-2">
+              {pinnedMenus.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsPinUnlocked((prev) => !prev);
+                    setDraggingPath(null);
+                    setDragOverPath(null);
+                  }}
+                  title={
+                    isPinUnlocked
+                      ? 'ล็อกลำดับเมนู (หรือกด Esc)'
+                      : 'ปลดล็อกเพื่อลากจัดเรียงลำดับเมนูที่ปักหมุด'
+                  }
+                  className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium border transition-colors ${
+                    isPinUnlocked
+                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35 hover:bg-amber-500/25'
+                      : 'border-neutral-200/80 dark:border-white/10 text-neutral-500 hover:text-neutral-900 dark:hover:text-white'
+                  }`}
+                >
+                  {isPinUnlocked ? (
+                    <>
+                      <Unlock className="w-3 h-3" />
+                      <span>ล็อกลำดับ</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-3 h-3" />
+                      <span>จัดเรียง</span>
+                    </>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={clearPins}
+                title="ล้างเมนูที่ปักหมุดทั้งหมด (คืนกลับเข้าหมวดเดิม)"
+                className="inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200 transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>ล้างปักหมุด</span>
+              </button>
+            </div>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
-            {pinnedMenus.map(renderTile)}
+            {pinnedMenus.map((item) => renderTile(item, true))}
           </div>
         </section>
       )}
@@ -217,7 +393,7 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
             </span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
-            {sec.items.map(renderTile)}
+            {sec.items.map((item) => renderTile(item, false))}
           </div>
         </section>
       ))}

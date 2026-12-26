@@ -17,6 +17,7 @@ from app.core.database import engine, init_db
 from app.routers import (
     auth_users,
     clients,
+    inbound,
     orders,
     product_config,
     product_images,
@@ -93,6 +94,7 @@ app.include_router(suppliers.router)
 app.include_router(products.router)
 app.include_router(product_config.router)
 app.include_router(product_images.router)
+app.include_router(inbound.router)
 app.include_router(stock.router)
 
 

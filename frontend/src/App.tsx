@@ -13,6 +13,7 @@ import { LoginPage } from './pages/LoginPage';
 import { OperationsPage } from './pages/OperationsPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { ProductsPage } from './pages/ProductsPage';
+import { ReceivingPage } from './pages/ReceivingPage';
 import { SuppliersPage } from './pages/SuppliersPage';
 import { SummaryPage } from './pages/SummaryPage';
 import { UsersPage } from './pages/UsersPage';
@@ -130,7 +131,7 @@ export const App: React.FC = () => {
                   path="/receiving"
                   element={
                     <RequireMenu menu="receiving">
-                      <OperationsPage key="op-receiving" mode="receiving" />
+                      <ReceivingPage />
                     </RequireMenu>
                   }
                 />

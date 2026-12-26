@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowDown,
+  ArrowUp,
+  Droplet,
+  GripVertical,
+  Lock,
   LogOut,
   Menu,
   Moon,
@@ -8,6 +13,7 @@ import {
   PanelLeftOpen,
   Pin,
   Sun,
+  Unlock,
 } from 'lucide-react';
 import { NAV_ITEMS, matchNavItem } from '../config/navItems';
 import { useAuth } from '../context/AuthContext';
@@ -18,12 +24,16 @@ const TOP_SIDEBAR_COUNT = 6;
 
 export const AppLayout: React.FC = () => {
   const { user, logout, isAdmin, can } = useAuth();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, setTheme } = useTheme();
+  const isBlue = theme === 'blue';
   const navigate = useNavigate();
   const location = useLocation();
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [isPinUnlocked, setIsPinUnlocked] = useState(false);
+  const [draggingPath, setDraggingPath] = useState<string | null>(null);
+  const [dragOverPath, setDragOverPath] = useState<string | null>(null);
 
   const visibleItems = useMemo(
     () =>
@@ -41,14 +51,34 @@ export const AppLayout: React.FC = () => {
     [visibleItems]
   );
 
-  const { rankedMenus, hasUsageHistory } = useFrequentMenus(
+  const { rankedMenus, hasUsageHistory, reorderPinned, movePinned } = useFrequentMenus(
     user?.username,
     allowedNonHome
   );
 
   const topMenus = rankedMenus.slice(0, TOP_SIDEBAR_COUNT);
-  const hasPinnedInTop = topMenus.some((m) => m.pinned);
+  const pinnedInTop = topMenus.filter((m) => m.pinned);
+  const hasPinnedInTop = pinnedInTop.length > 0;
   const hiddenCount = Math.max(0, rankedMenus.length - topMenus.length);
+
+  useEffect(() => {
+    if (pinnedInTop.length < 2 && isPinUnlocked) {
+      setIsPinUnlocked(false);
+    }
+  }, [pinnedInTop.length, isPinUnlocked]);
+
+  useEffect(() => {
+    if (!isPinUnlocked) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsPinUnlocked(false);
+        setDraggingPath(null);
+        setDragOverPath(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isPinUnlocked]);
 
   const matchedNavItem = matchNavItem(location.pathname, visibleItems);
   const currentPage = matchedNavItem?.label || 'ระบบจัดการคลังสินค้า';
@@ -72,7 +102,13 @@ export const AppLayout: React.FC = () => {
   const renderSidebarContent = (isMobile = false) => {
     const isCollapsed = isMobile ? false : collapsed;
     return (
-      <div className="flex flex-col h-full bg-[#f9f9f9] dark:bg-[#0d0d0d] border-r border-neutral-200/80 dark:border-white/[0.06] select-none">
+      <div
+        className={`flex flex-col h-full border-r select-none transition-colors ${
+          isBlue
+            ? 'bg-white border-slate-200/90'
+            : 'bg-[#f9f9f9] dark:bg-[#0d0d0d] border-neutral-200/80 dark:border-white/[0.06]'
+        }`}
+      >
         {/* Open WebUI Top Brand & Collapse Bar */}
         <div
           className={`flex ${
@@ -139,7 +175,11 @@ export const AppLayout: React.FC = () => {
                         isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
                       } py-2 rounded-xl text-[13px] transition-colors ${
                         isActive
-                          ? 'bg-neutral-200/85 text-neutral-950 font-semibold dark:bg-[#262626] dark:text-white'
+                          ? isBlue
+                            ? 'bg-gradient-to-r from-[#1a73e8] to-[#2563eb] text-white font-semibold shadow-sm shadow-blue-500/25'
+                            : 'bg-neutral-200/85 text-neutral-950 font-semibold dark:bg-[#262626] dark:text-white'
+                          : isBlue
+                          ? 'text-slate-600 hover:bg-blue-50/80 hover:text-blue-700'
                           : 'text-neutral-700 hover:bg-neutral-200/50 hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-white/[0.05] dark:hover:text-white'
                       }`
                     }
@@ -155,17 +195,130 @@ export const AppLayout: React.FC = () => {
           {topMenus.length > 0 && (
             <div>
               {!isCollapsed && (
-                <div className="px-2.5 pb-1 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
-                  {hasPinnedInTop
-                    ? 'ใช้บ่อย / ปักหมุด'
-                    : hasUsageHistory
-                    ? 'ใช้บ่อย'
-                    : 'เมนูแนะนำ'}
+                <div className="flex items-center justify-between px-2.5 pb-1">
+                  <span className="text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+                    {isPinUnlocked
+                      ? 'ลากเพื่อจัดเรียง'
+                      : hasPinnedInTop
+                      ? 'ใช้บ่อย / ปักหมุด'
+                      : hasUsageHistory
+                      ? 'ใช้บ่อย'
+                      : 'เมนูแนะนำ'}
+                  </span>
+                  {pinnedInTop.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsPinUnlocked((prev) => !prev);
+                        setDraggingPath(null);
+                        setDragOverPath(null);
+                      }}
+                      title={
+                        isPinUnlocked
+                          ? 'ล็อกลำดับเมนู (หรือกด Esc)'
+                          : 'ปลดล็อกเพื่อลากจัดเรียงลำดับเมนูที่ปักหมุด'
+                      }
+                      aria-label={
+                        isPinUnlocked ? 'ล็อกลำดับเมนู' : 'ปลดล็อกจัดเรียงเมนู'
+                      }
+                      className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                        isPinUnlocked
+                          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25'
+                          : 'text-neutral-400 hover:text-neutral-800 hover:bg-neutral-200/60 dark:hover:text-neutral-200 dark:hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      {isPinUnlocked ? (
+                        <>
+                          <Unlock className="w-3 h-3" />
+                          <span>ล็อก</span>
+                        </>
+                      ) : (
+                        <Lock className="w-3 h-3" />
+                      )}
+                    </button>
+                  )}
                 </div>
               )}
               <div className="space-y-0.5">
                 {topMenus.map((item) => {
                   const Icon = item.icon;
+                  if (isPinUnlocked && !isCollapsed && item.pinned) {
+                    const pinIdx = pinnedInTop.findIndex((p) => p.to === item.to);
+                    const isDragging = draggingPath === item.to;
+                    const isDragOver =
+                      dragOverPath === item.to && draggingPath !== item.to;
+
+                    return (
+                      <div
+                        key={item.to}
+                        draggable
+                        onDragStart={(e) => {
+                          setDraggingPath(item.to);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', item.to);
+                        }}
+                        onDragOver={(e) => {
+                          if (!draggingPath || draggingPath === item.to) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          setDragOverPath(item.to);
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverPath === item.to) setDragOverPath(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const from =
+                            draggingPath || e.dataTransfer.getData('text/plain');
+                          if (from && from !== item.to) {
+                            reorderPinned(from, item.to);
+                          }
+                          setDraggingPath(null);
+                          setDragOverPath(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggingPath(null);
+                          setDragOverPath(null);
+                        }}
+                        className={`flex items-center gap-1.5 px-2 py-1.5 rounded-xl text-[13px] cursor-grab active:cursor-grabbing border border-dashed transition-all select-none ${
+                          isDragOver
+                            ? 'border-amber-500 ring-2 ring-amber-500/40 bg-amber-500/10'
+                            : 'border-amber-500/35 bg-amber-500/5 text-neutral-800 dark:text-neutral-200'
+                        } ${isDragging ? 'opacity-45' : ''}`}
+                      >
+                        <GripVertical className="w-3.5 h-3.5 text-amber-600/70 dark:text-amber-400/70 shrink-0" />
+                        <Icon className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                        <span className="truncate flex-1">{item.label}</span>
+                        <div className="inline-flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={pinIdx <= 0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              movePinned(item.to, -1);
+                            }}
+                            title="เลื่อนขึ้น"
+                            className="p-0.5 rounded hover:bg-amber-500/20 text-neutral-500 disabled:opacity-25 disabled:pointer-events-none"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={pinIdx >= pinnedInTop.length - 1}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              movePinned(item.to, 1);
+                            }}
+                            title="เลื่อนลง"
+                            className="p-0.5 rounded hover:bg-amber-500/20 text-neutral-500 disabled:opacity-25 disabled:pointer-events-none"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+
                   return (
                     <NavLink
                       key={item.to}
@@ -177,17 +330,31 @@ export const AppLayout: React.FC = () => {
                           isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
                         } py-1.5 rounded-xl text-[13px] transition-colors ${
                           isActive
-                            ? 'bg-neutral-200/80 text-neutral-950 font-medium dark:bg-[#262626] dark:text-white'
+                            ? isBlue
+                              ? 'bg-gradient-to-r from-[#1a73e8] to-[#2563eb] text-white font-medium shadow-sm shadow-blue-500/25'
+                              : 'bg-neutral-200/80 text-neutral-950 font-medium dark:bg-[#262626] dark:text-white'
+                            : isBlue
+                            ? 'text-slate-600 hover:bg-blue-50/80 hover:text-blue-700'
                             : 'text-neutral-600 hover:bg-neutral-200/50 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-200'
                         }`
                       }
                     >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      {!isCollapsed && (
+                      {({ isActive }) => (
                         <>
-                          <span className="truncate">{item.label}</span>
-                          {item.pinned && (
-                            <Pin className="w-3 h-3 text-amber-500 fill-current shrink-0 ml-auto" />
+                          <Icon className="w-4 h-4 shrink-0" />
+                          {!isCollapsed && (
+                            <>
+                              <span className="truncate">{item.label}</span>
+                              {item.pinned && (
+                                <Pin
+                                  className={`w-3 h-3 fill-current shrink-0 ml-auto ${
+                                    isActive && isBlue
+                                      ? 'text-amber-200'
+                                      : 'text-amber-500'
+                                  }`}
+                                />
+                              )}
+                            </>
                           )}
                         </>
                       )}
@@ -214,7 +381,11 @@ export const AppLayout: React.FC = () => {
                     title={isCollapsed ? activeExtraItem.label : undefined}
                     className={`flex items-center ${
                       isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
-                    } py-1.5 rounded-xl text-[13px] bg-neutral-200/80 text-neutral-950 font-medium dark:bg-[#262626] dark:text-white transition-colors`}
+                    } py-1.5 rounded-xl text-[13px] font-medium transition-colors ${
+                      isBlue
+                        ? 'bg-gradient-to-r from-[#1a73e8] to-[#2563eb] text-white shadow-sm shadow-blue-500/25'
+                        : 'bg-neutral-200/80 text-neutral-950 dark:bg-[#262626] dark:text-white'
+                    }`}
                   >
                     <ExtraIcon className="w-4 h-4 shrink-0" />
                     {!isCollapsed && (
@@ -243,14 +414,30 @@ export const AppLayout: React.FC = () => {
         </nav>
 
         {/* Minimal Bottom User Dock */}
-        <div className="p-2.5 border-t border-neutral-200/80 dark:border-white/[0.06]">
+        <div
+          className={`p-2.5 border-t ${
+            isBlue
+              ? 'border-slate-200/90'
+              : 'border-neutral-200/80 dark:border-white/[0.06]'
+          }`}
+        >
           <div
             className={`flex items-center ${
               isCollapsed ? 'justify-center p-1.5' : 'justify-between px-2.5 py-2'
-            } rounded-xl bg-neutral-200/40 dark:bg-white/[0.03]`}
+            } rounded-xl ${
+              isBlue
+                ? 'bg-slate-100/90'
+                : 'bg-neutral-200/40 dark:bg-white/[0.03]'
+            }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900 text-xs font-semibold">
+              <div
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                  isBlue
+                    ? 'bg-[#1a73e8] text-white'
+                    : 'bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900'
+                }`}
+              >
                 {initials}
               </div>
               {!isCollapsed && (
@@ -265,7 +452,9 @@ export const AppLayout: React.FC = () => {
                     <span
                       className={`text-[10px] px-1.5 py-0.2 rounded-full font-medium ${
                         isAdmin
-                          ? 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-950'
+                          ? isBlue
+                            ? 'bg-[#1a73e8] text-white'
+                            : 'bg-neutral-900 text-white dark:bg-white dark:text-neutral-950'
                           : 'bg-neutral-200 text-neutral-700 dark:bg-white/10 dark:text-neutral-300'
                       }`}
                     >
@@ -292,7 +481,11 @@ export const AppLayout: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-white dark:bg-[#171717]">
+    <div
+      className={`flex h-screen w-full overflow-hidden transition-colors ${
+        isBlue ? 'bg-[#eef3f9]' : 'bg-white dark:bg-[#171717]'
+      }`}
+    >
       {/* Desktop Collapsible Sidebar */}
       <aside
         className={`hidden md:block shrink-0 transition-all duration-200 ${
@@ -318,7 +511,13 @@ export const AppLayout: React.FC = () => {
       {/* Main Open WebUI Workspace */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Clean Minimal Top Header */}
-        <header className="h-14 shrink-0 flex items-center justify-between px-4 md:px-6 border-b border-neutral-200/70 dark:border-white/[0.06] bg-white/80 dark:bg-[#171717]/80 backdrop-blur-md">
+        <header
+          className={`h-14 shrink-0 flex items-center justify-between px-4 md:px-6 border-b backdrop-blur-md transition-colors ${
+            isBlue
+              ? 'border-slate-200/90 bg-white/90'
+              : 'border-neutral-200/70 dark:border-white/[0.06] bg-white/80 dark:bg-[#171717]/80'
+          }`}
+        >
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -343,18 +542,58 @@ export const AppLayout: React.FC = () => {
                 SKU
               </kbd>
             </button>
-            <button
-              type="button"
-              onClick={toggleTheme}
-              title={theme === 'dark' ? 'สลับเป็นโหมดสว่าง' : 'สลับเป็นโหมดมืด'}
-              className="rounded-xl p-2 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-white/[0.07] transition-colors"
+            <div
+              className={`inline-flex items-center rounded-xl p-0.5 border ${
+                isBlue
+                  ? 'bg-slate-100 border-slate-200'
+                  : 'bg-neutral-100 border-neutral-200/80 dark:bg-[#212121] dark:border-white/[0.08]'
+              }`}
+              role="group"
+              aria-label="เลือกธีมหน้าจอ"
             >
-              {theme === 'dark' ? (
-                <Sun className="w-4 h-4 text-amber-400" />
-              ) : (
-                <Moon className="w-4 h-4" />
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => setTheme('light')}
+                title="Light Mode"
+                aria-label="Light Mode"
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-all ${
+                  theme === 'light'
+                    ? 'bg-white text-neutral-900 shadow-2xs'
+                    : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
+                }`}
+              >
+                <Sun className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Light</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme('blue')}
+                title="Blue Theme"
+                aria-label="Blue Theme"
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-all ${
+                  theme === 'blue'
+                    ? 'bg-[#1a73e8] text-white shadow-2xs'
+                    : 'text-neutral-500 hover:text-blue-600 dark:text-neutral-400 dark:hover:text-blue-300'
+                }`}
+              >
+                <Droplet className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Blue</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTheme('dark')}
+                title="Dark Mode"
+                aria-label="Dark Mode"
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-all ${
+                  theme === 'dark'
+                    ? 'bg-[#333] text-white shadow-2xs'
+                    : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white'
+                }`}
+              >
+                <Moon className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Dark</span>
+              </button>
+            </div>
           </div>
         </header>
 

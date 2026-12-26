@@ -288,3 +288,66 @@ class LotImage(SQLModel, table=True):
     height: int = Field(default=0)
     uploaded_by: Optional[int] = Field(default=None, foreign_key="users.id")
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class InboundOrder(SQLModel, table=True):
+    __tablename__ = "inbound_orders"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    receive_no: str = Field(index=True, unique=True, max_length=40)
+    receive_type: str = Field(index=True, max_length=12)  # RM | PKG | SEMI | FG
+    source_mode: str = Field(max_length=20)  # EXISTING_PO | NEW_PO | PRODUCTION
+    warehouse_id: int = Field(foreign_key="warehouses.id", index=True)
+    supplier_id: Optional[int] = Field(
+        default=None, foreign_key="suppliers.id", index=True
+    )
+    reference_no: str = Field(index=True, max_length=80)
+    supplier_doc_no: Optional[str] = Field(default=None, index=True, max_length=80)
+    document_date: date = Field(index=True)
+    vat_percent: float = Field(default=0.0)
+    formula_code: Optional[str] = Field(default=None, max_length=80)
+    formula_name: Optional[str] = Field(default=None, max_length=160)
+    production_sender: Optional[str] = Field(default=None, max_length=120)
+    remark: Optional[str] = Field(default=None, max_length=500)
+    status: str = Field(
+        default="OPEN", index=True, max_length=20
+    )  # OPEN | PARTIAL | COMPLETED | CANCELLED
+    is_cancelled: bool = Field(default=False, index=True)
+    cancelled_by: Optional[int] = Field(default=None, foreign_key="users.id")
+    cancelled_at: Optional[datetime] = Field(default=None)
+    cancel_reason: Optional[str] = Field(default=None, max_length=255)
+    created_by: int = Field(foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class InboundOrderLine(SQLModel, table=True):
+    __tablename__ = "inbound_order_lines"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    inbound_order_id: int = Field(foreign_key="inbound_orders.id", index=True)
+    product_id: int = Field(foreign_key="products.id", index=True)
+    supplier_product_code: Optional[str] = Field(default=None, max_length=80)
+    ordered_qty: float = Field(default=0.0)
+    received_qty: float = Field(default=0.0)
+    unit_price: float = Field(default=0.0)
+    ana_no: Optional[str] = Field(default=None, max_length=80)
+    production_lot_no: Optional[str] = Field(default=None, max_length=80)
+    calc_note: Optional[str] = Field(default=None, max_length=200)
+
+
+class InboundReceipt(SQLModel, table=True):
+    __tablename__ = "inbound_receipts"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    inbound_order_id: int = Field(foreign_key="inbound_orders.id", index=True)
+    line_id: int = Field(foreign_key="inbound_order_lines.id", index=True)
+    request_id: str = Field(index=True, unique=True, max_length=80)
+    stock_transaction_id: int = Field(foreign_key="stock_transactions.id", index=True)
+    location_id: int = Field(foreign_key="locations.id", index=True)
+    quantity: float = Field(default=0.0)
+    lot_number: str = Field(default="-", max_length=80)
+    mfg_date: Optional[date] = Field(default=None)
+    expiry_date: Optional[date] = Field(default=None)
+    received_by: int = Field(foreign_key="users.id")
+    received_at: datetime = Field(default_factory=utc_now)

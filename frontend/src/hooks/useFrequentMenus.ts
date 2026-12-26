@@ -105,6 +105,7 @@ export function recordMenuVisit(username: string | null | undefined, to: string)
     count: (existing?.count || 0) + 1,
     lastUsedAt: now,
     pinned: existing?.pinned || false,
+    pinnedAt: existing?.pinned ? (existing.pinnedAt ?? null) : null,
   };
   writeUsage(key, current);
 }
@@ -260,6 +261,45 @@ export function useFrequentMenus(
     }
   }, [storageKey]);
 
+  const reorderPinned = useCallback(
+    (fromPath: string, toPath: string) => {
+      if (!fromPath || !toPath || fromPath === toPath) return;
+      const pinnedOrder = rankedMenus.filter((m) => m.pinned).map((m) => m.to);
+      const fromIdx = pinnedOrder.indexOf(fromPath);
+      const toIdx = pinnedOrder.indexOf(toPath);
+      if (fromIdx === -1 || toIdx === -1) return;
+
+      const reordered = [...pinnedOrder];
+      const [moved] = reordered.splice(fromIdx, 1);
+      reordered.splice(toIdx, 0, moved);
+
+      const current = readUsage(storageKey);
+      const base = Date.now();
+      reordered.forEach((path, idx) => {
+        const existing = current[path];
+        current[path] = {
+          ...(existing || { to: path, count: 0, lastUsedAt: 0 }),
+          pinned: true,
+          pinnedAt: base + idx,
+        };
+      });
+      writeUsage(storageKey, current);
+    },
+    [rankedMenus, storageKey]
+  );
+
+  const movePinned = useCallback(
+    (path: string, delta: -1 | 1) => {
+      const pinnedOrder = rankedMenus.filter((m) => m.pinned).map((m) => m.to);
+      const idx = pinnedOrder.indexOf(path);
+      if (idx === -1) return;
+      const targetIdx = idx + delta;
+      if (targetIdx < 0 || targetIdx >= pinnedOrder.length) return;
+      reorderPinned(path, pinnedOrder[targetIdx]);
+    },
+    [rankedMenus, reorderPinned]
+  );
+
   const clearPins = useCallback(() => {
     const current = readUsage(storageKey);
     const next: Record<string, MenuUsageRecord> = {};
@@ -275,6 +315,8 @@ export function useFrequentMenus(
     rankedMenus,
     hasUsageHistory,
     togglePin,
+    reorderPinned,
+    movePinned,
     clearPins,
     resetUsage,
   };

@@ -456,3 +456,120 @@ export interface LotQueueItem {
   is_pickable: boolean;
   images: LotImage[];
 }
+
+export type InboundReceiveType = 'RM' | 'PKG' | 'SEMI' | 'FG';
+export type InboundSourceMode = 'EXISTING_PO' | 'NEW_PO' | 'PRODUCTION';
+export type InboundStatus = 'OPEN' | 'PARTIAL' | 'COMPLETED' | 'CANCELLED';
+
+export interface InboundOrderLine {
+  id: number;
+  inbound_order_id: number;
+  product_id: number;
+  sku: string;
+  product_name: string;
+  product_nickname: string | null;
+  item_type: string;
+  unit: string;
+  barcode: string | null;
+  track_lot_expiry: boolean;
+  units_per_box: number | null;
+  boxes_per_carton: number | null;
+  box_unit_name: string;
+  carton_unit_name: string;
+  cartons_per_pallet: number | null;
+  pallet_ti: number | null;
+  pallet_hi: number | null;
+  pallet_unit_name: string;
+  supplier_product_code: string | null;
+  ordered_qty: number;
+  received_qty: number;
+  remaining_qty: number;
+  unit_price: number;
+  line_total: number;
+  ana_no: string | null;
+  production_lot_no: string | null;
+  calc_note: string | null;
+}
+
+export interface InboundReceiptRecord {
+  id: number;
+  inbound_order_id: number;
+  line_id: number;
+  request_id: string;
+  stock_transaction_id: number;
+  doc_no: string;
+  product_id: number;
+  sku: string;
+  product_name: string;
+  unit: string;
+  location_id: number;
+  warehouse_code: string;
+  zone: string;
+  bin_code: string;
+  quantity: number;
+  lot_number: string;
+  mfg_date: string | null;
+  expiry_date: string | null;
+  received_by: number;
+  received_by_name: string;
+  received_at: string;
+}
+
+export interface InboundStagingLocation {
+  id: number;
+  warehouse_id: number;
+  zone: string;
+  bin_code: string;
+  description: string | null;
+}
+
+export interface InboundOrderListItem {
+  id: number;
+  receive_no: string;
+  receive_type: InboundReceiveType;
+  source_mode: InboundSourceMode;
+  warehouse_id: number;
+  warehouse_code: string;
+  warehouse_name: string;
+  supplier_id: number | null;
+  supplier_name: string;
+  reference_no: string;
+  supplier_doc_no: string | null;
+  document_date: string;
+  vat_percent: number;
+  subtotal: number;
+  vat_amount: number;
+  grand_total: number;
+  total_lines: number;
+  total_ordered_qty: number;
+  total_received_qty: number;
+  status: InboundStatus;
+  is_cancelled: boolean;
+  can_cancel: boolean;
+  cancel_block_reason: string | null;
+  created_by: number;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InboundOrderListResponse {
+  total: number;
+  page: number;
+  page_size: number;
+  counts: Record<InboundReceiveType, number>;
+  tab_counts: { today: number; open: number };
+  data: InboundOrderListItem[];
+}
+
+export interface InboundOrderDetail extends InboundOrderListItem {
+  formula_code: string | null;
+  formula_name: string | null;
+  production_sender: string | null;
+  remark: string | null;
+  cancel_reason: string | null;
+  cancelled_at: string | null;
+  lines: InboundOrderLine[];
+  receipts: InboundReceiptRecord[];
+  staging_locations: InboundStagingLocation[];
+}
