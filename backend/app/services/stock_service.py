@@ -172,7 +172,7 @@ def create_stock_transaction(
             )
             if item.expiry_date is not None:
                 balance.expiry_date = item.expiry_date
-            balance.quantity += item.quantity
+            balance.quantity = round(balance.quantity + item.quantity, 4)
             balance.updated_at = now
 
             if item.unit_cost is not None and item.unit_cost > 0:
@@ -187,6 +187,10 @@ def create_stock_transaction(
                 expiry_date=balance.expiry_date,
                 quantity=item.quantity,
                 unit_cost=unit_cost,
+                input_qty=item.input_qty,
+                input_unit=(item.input_unit or "").strip() or None,
+                units_per_input=item.units_per_input,
+                calc_note=(item.calc_note or "").strip() or None,
             )
             session.add(tx_item)
 
@@ -214,7 +218,7 @@ def create_stock_transaction(
                     status_code=400,
                     detail=f"สต็อกไม่เพียงพอสำหรับ {product.sku} (Lot: {lot_no}) คงเหลือ {available} {product.unit} แต่ต้องการเบิก {item.quantity} {product.unit}",
                 )
-            balance.quantity -= item.quantity
+            balance.quantity = round(balance.quantity - item.quantity, 4)
             balance.updated_at = now
 
             tx_item = StockTransactionItem(
@@ -226,6 +230,10 @@ def create_stock_transaction(
                 expiry_date=balance.expiry_date,
                 quantity=item.quantity,
                 unit_cost=unit_cost,
+                input_qty=item.input_qty,
+                input_unit=(item.input_unit or "").strip() or None,
+                units_per_input=item.units_per_input,
+                calc_note=(item.calc_note or "").strip() or None,
             )
             session.add(tx_item)
 
@@ -262,7 +270,7 @@ def create_stock_transaction(
             if not dst_loc:
                 raise HTTPException(status_code=404, detail="ไม่พบชั้นวางปลายทาง")
 
-            src_balance.quantity -= item.quantity
+            src_balance.quantity = round(src_balance.quantity - item.quantity, 4)
             src_balance.updated_at = now
 
             dst_balance = _get_or_create_balance(
@@ -272,7 +280,7 @@ def create_stock_transaction(
                 lot_no,
                 src_balance.expiry_date,
             )
-            dst_balance.quantity += item.quantity
+            dst_balance.quantity = round(dst_balance.quantity + item.quantity, 4)
             dst_balance.updated_at = now
 
             tx_item = StockTransactionItem(
@@ -284,6 +292,10 @@ def create_stock_transaction(
                 expiry_date=src_balance.expiry_date,
                 quantity=item.quantity,
                 unit_cost=unit_cost,
+                input_qty=item.input_qty,
+                input_unit=(item.input_unit or "").strip() or None,
+                units_per_input=item.units_per_input,
+                calc_note=(item.calc_note or "").strip() or None,
             )
             session.add(tx_item)
 
@@ -310,22 +322,22 @@ def create_stock_transaction(
                         status_code=400,
                         detail=f"รายการที่ {idx} ({product.sku}): ยอดตรวจนับจริงต้องไม่ติดลบ",
                     )
-                delta = item.counted_quantity - balance.quantity
+                delta = round(item.counted_quantity - balance.quantity, 4)
             else:
-                delta = item.quantity
+                delta = round(item.quantity, 4)
 
-            if delta == 0:
+            if abs(delta) < 1e-6:
                 raise HTTPException(
                     status_code=400,
                     detail=f"รายการที่ {idx} ({product.sku}): ยอดปรับปรุงเป็น 0 (ไม่มีการเปลี่ยนแปลงสต็อก)",
                 )
-            if balance.quantity + delta < 0:
+            if balance.quantity + delta < -1e-6:
                 raise HTTPException(
                     status_code=400,
                     detail=f"รายการที่ {idx} ({product.sku}): ปรับลดเกินยอดคงเหลือปัจจุบัน ({balance.quantity})",
                 )
 
-            balance.quantity += delta
+            balance.quantity = round(balance.quantity + delta, 4)
             balance.updated_at = now
 
             tx_item = StockTransactionItem(
@@ -337,6 +349,10 @@ def create_stock_transaction(
                 expiry_date=balance.expiry_date,
                 quantity=delta,
                 unit_cost=unit_cost,
+                input_qty=item.input_qty,
+                input_unit=(item.input_unit or "").strip() or None,
+                units_per_input=item.units_per_input,
+                calc_note=(item.calc_note or "").strip() or None,
             )
             session.add(tx_item)
 
@@ -397,6 +413,10 @@ def format_transaction_read(
                 expiry_date=raw.expiry_date,
                 quantity=raw.quantity,
                 unit_cost=raw.unit_cost,
+                input_qty=raw.input_qty,
+                input_unit=raw.input_unit,
+                units_per_input=raw.units_per_input,
+                calc_note=raw.calc_note,
             )
         )
 
@@ -418,7 +438,7 @@ def format_transaction_read(
 def suggest_fefo_picks(
     session: Session,
     product_id: int,
-    requested_qty: int = 1,
+    requested_qty: float = 1.0,
     warehouse_id: Optional[int] = None,
 ) -> list[FefoSuggestionItem]:
     stmt = (
@@ -447,12 +467,12 @@ def suggest_fefo_picks(
         ),
     )
 
-    remaining = max(requested_qty, 0)
+    remaining = max(float(requested_qty), 0.0)
     suggestions: list[FefoSuggestionItem] = []
 
     for bal, loc, wh in sorted_rows:
-        take = min(bal.quantity, remaining) if remaining > 0 else 0
-        remaining -= take
+        take = round(min(bal.quantity, remaining), 4) if remaining > 0 else 0.0
+        remaining = round(remaining - take, 4)
         suggestions.append(
             FefoSuggestionItem(
                 balance_id=bal.id,  # type: ignore[arg-type]

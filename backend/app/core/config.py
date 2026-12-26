@@ -1,7 +1,9 @@
 import os
+from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
+_BACKEND_ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(dotenv_path=_BACKEND_ENV_FILE)
 
 PROJECT_NAME = os.getenv("PROJECT_NAME", "WHRMK Warehouse Management API")
 APP_ENV = os.getenv("APP_ENV", "development").strip().lower()
@@ -13,6 +15,7 @@ DEFAULT_DEV_SECRET_KEY = "whrmk-openwebui-wms-secret-key-change-in-production-20
 SECRET_KEY = os.getenv("SECRET_KEY", DEFAULT_DEV_SECRET_KEY)
 ALGORITHM = "HS256"
 JWT_ISSUER = os.getenv("JWT_ISSUER", "whrmk.co.th")
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
 
 # 9-hour shift-bounded session (540 minutes)
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "540"))

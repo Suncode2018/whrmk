@@ -8,7 +8,9 @@ import type { Location, Warehouse } from '../types';
 import { formatNumber } from '../utils/format';
 
 export const WarehousesPage: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { can } = useAuth();
+  const canCreate = can('warehouses', 'create');
+  const canUpdate = can('warehouses', 'update');
   const qc = useQueryClient();
 
   const [selectedWhFilter, setSelectedWhFilter] = useState<string>('ALL');
@@ -167,7 +169,7 @@ export const WarehousesPage: React.FC = () => {
               คลิกที่การ์ดคลังสินค้าเพื่อกรองดูโซนและตำแหน่งชั้นวาง (Bin) ภายในคลังนั้น
             </p>
           </div>
-          {isAdmin && (
+          {canCreate && (
             <button type="button" onClick={openNewWh} className="owui-btn-primary">
               <Plus className="w-4 h-4" />
               <span>เพิ่มคลังสินค้า</span>
@@ -204,7 +206,7 @@ export const WarehousesPage: React.FC = () => {
                       </div>
                     </div>
                   </div>
-                  {isAdmin && (
+                  {canUpdate && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -253,7 +255,7 @@ export const WarehousesPage: React.FC = () => {
             )}
           </div>
 
-          {isAdmin && (
+          {canCreate && (
             <button type="button" onClick={openNewLoc} className="owui-btn-secondary">
               <Plus className="w-4 h-4" />
               <span>เพิ่มโซน / ชั้นวาง (Bin)</span>
@@ -272,7 +274,7 @@ export const WarehousesPage: React.FC = () => {
                   <th className="owui-table-th">รายละเอียด</th>
                   <th className="owui-table-th text-right">สินค้าในชั้นวาง</th>
                   <th className="owui-table-th text-center">สถานะ</th>
-                  {isAdmin && <th className="owui-table-th text-right">จัดการ</th>}
+                  {canUpdate && <th className="owui-table-th text-right">จัดการ</th>}
                 </tr>
               </thead>
               <tbody>
@@ -306,7 +308,7 @@ export const WarehousesPage: React.FC = () => {
                         {loc.is_active ? 'พร้อมใช้งาน' : 'ปิดใช้งาน'}
                       </span>
                     </td>
-                    {isAdmin && (
+                    {canUpdate && (
                       <td className="owui-table-td text-right">
                         <button
                           type="button"

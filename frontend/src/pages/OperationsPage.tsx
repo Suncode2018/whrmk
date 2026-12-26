@@ -47,7 +47,8 @@ const makeEmptyLine = (defaultLocId: number | '' = ''): DraftLine => ({
 });
 
 export const OperationsPage: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { isAdmin, can } = useAuth();
+  const canCreateTx = can('operations', 'create');
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -333,7 +334,7 @@ export const OperationsPage: React.FC = () => {
             type="text"
             value={scanInput}
             onChange={(e) => setScanInput(e.target.value)}
-            placeholder="ยิงเครื่องสแกนบาร์โค้ด หรือพิมพ์รหัส SKU แล้วกด Enter เพื่อเพิ่มรายการอัตโนมัติ..."
+            placeholder="ยิงเครื่องสแกนบาร์โค้ด หรือพิมพ์รหัส SKU / ชื่อย่อ แล้วกด Enter เพื่อเพิ่มรายการอัตโนมัติ..."
             className="owui-pill-input pl-11"
           />
         </div>
@@ -511,7 +512,9 @@ export const OperationsPage: React.FC = () => {
                         <option value="">-- เลือกสินค้า --</option>
                         {products.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.sku} — {p.name} (รวม {formatNumber(p.total_stock)} {p.unit})
+                            {p.sku} —{' '}
+                            {p.nickname || p.thai_name ? `[${p.nickname || p.thai_name}] ` : ''}
+                            {p.name} (รวม {formatNumber(p.total_stock)} {p.unit})
                           </option>
                         ))}
                       </select>
@@ -676,6 +679,45 @@ export const OperationsPage: React.FC = () => {
                           }
                           className="owui-input tabular-nums font-semibold"
                         />
+                        {selectedProduct &&
+                          (selectedProduct.units_per_box || selectedProduct.boxes_per_carton) && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {selectedProduct.units_per_box && selectedProduct.units_per_box > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateLine(line.key, {
+                                      quantity: line.quantity + selectedProduct.units_per_box!,
+                                    })
+                                  }
+                                  className="px-1.5 py-0.5 rounded bg-neutral-200/80 dark:bg-white/[0.08] text-[10px] font-mono hover:opacity-80"
+                                  title="เพิ่ม 1 กล่อง"
+                                >
+                                  +1 กล่อง ({selectedProduct.units_per_box})
+                                </button>
+                              )}
+                              {selectedProduct.boxes_per_carton && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const perCarton =
+                                      (selectedProduct.units_per_box || 1) *
+                                      selectedProduct.boxes_per_carton!;
+                                    updateLine(line.key, {
+                                      quantity: line.quantity + perCarton,
+                                    });
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-neutral-200/80 dark:bg-white/[0.08] text-[10px] font-mono hover:opacity-80"
+                                  title="เพิ่ม 1 ลัง"
+                                >
+                                  +1 ลัง (
+                                  {(selectedProduct.units_per_box || 1) *
+                                    selectedProduct.boxes_per_carton}
+                                  )
+                                </button>
+                              )}
+                            </div>
+                          )}
                       </div>
                     )}
 
@@ -717,11 +759,15 @@ export const OperationsPage: React.FC = () => {
           </button>
           <button
             type="button"
-            disabled={submitMutation.isPending}
+            disabled={submitMutation.isPending || !canCreateTx}
             onClick={() => submitMutation.mutate()}
             className="owui-btn-primary px-6"
           >
-            {submitMutation.isPending ? 'กำลังบันทึกเอกสาร...' : 'ยืนยันบันทึกเอกสารสต็อก'}
+            {!canCreateTx
+              ? 'คุณไม่มีสิทธิ์สร้างเอกสารสต็อก'
+              : submitMutation.isPending
+                ? 'กำลังบันทึกเอกสาร...'
+                : 'ยืนยันบันทึกเอกสารสต็อก'}
           </button>
         </div>
       </div>

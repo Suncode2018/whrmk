@@ -34,10 +34,10 @@ Skill นี้เป็นคู่มือปฏิบัติการห�
 2. **ป้องกันสต็อกติดลบ & จัดสรรแบบ FEFO:**
    รายการ `OUTBOUND` และ `TRANSFER` ต้องตรวจสอบยอดคงเหลือระดับ `(product_id, location_id, lot_number)` ก่อนตัดยอดเสมอ และเรียงลำดับแนะนำล็อตที่วันหมดอายุใกล้ที่สุดก่อน (**FEFO — First Expired, First Out**)
 3. **ขอบเขตสิทธิ์การใช้งาน (RBAC):**
-   - `admin`: จัดการข้อมูลหลัก (Master Data), จัดการผู้ใช้งาน และทำรายการ `ADJUSTMENT` ได้
-   - `staff`: ดูข้อมูล ค้นหา/สแกนบาร์โค้ด และทำรายการ `INBOUND`, `OUTBOUND`, `TRANSFER` เท่านั้น
+   - `admin`: จัดการข้อมูลหลัก (Master Data รวมถึง `clients`, `products`, `users`), สร้าง/ลบใบงานผลิต (`orders`), แก้ `target_qty`/`due_date`/`priority` และทำรายการ `ADJUSTMENT` ได้
+   - `staff`: ดูข้อมูล, ค้นหา/สแกนบาร์โค้ด, ทำรายการ `INBOUND`, `OUTBOUND`, `TRANSFER`, อัปเดตขั้นตอน/`delivered_qty`/`note` และเพิ่มไทม์ไลน์ (Milestone) ในใบงานผลิต (`orders`) ได้เท่านั้น
 4. **เอกลักษณ์ UI สไตล์ Open WebUI:**
-   รักษาโทนสี Monochrome สะอาดตา (`#0d0d0d` Sidebar, `#171717` Workspace, `#212121` Card/Modal ในโหมดมืด และ `#f9f9f9` / `#ffffff` ในโหมดสว่าง) ใช้คลาสมาตรฐาน `.owui-*` ใน `frontend/src/index.css` และใส่ `tabular-nums` กับตัวเลขสต็อก/ราคาทุกจุด
+   ค่าเริ่มต้นเป็น **Light mode** (`#f9f9f9` Sidebar, `#ffffff` Workspace/Card/Modal; สามารถสลับเป็น Dark mode `#0d0d0d` / `#171717` / `#212121` ได้ใน `ThemeContext.tsx`) ใช้คลาสมาตรฐาน `.owui-*` ใน `frontend/src/index.css` และใส่ `tabular-nums` กับตัวเลขสต็อก/ราคาทุกจุด
 5. **ความเข้ากันได้ของฐานข้อมูล (SQLite -> PostgreSQL):**
    ห้ามเขียน Raw SQL ที่ผูกติดกับ SQLite เท่านั้น ให้ใช้ `SQLModel` / `SQLAlchemy` เพื่อให้สลับ `DATABASE_URL` ไปยัง PostgreSQL บน Production ได้ทันที
 

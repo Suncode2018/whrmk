@@ -87,8 +87,8 @@ add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 # อนุญาตกล้องเฉพาะโดเมนตัวเอง (เผื่อสแกนบาร์โค้ดผ่านกล้องมือถือ) และปิดสิทธิ์อื่นที่ไม่ใช้
 add_header Permissions-Policy "camera=(self), microphone=(), geolocation=(), payment=()" always;
 
-# Content-Security-Policy (CSP) สำหรับ React + Google Fonts (Inter / Noto Sans Thai / JetBrains Mono)
-add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self';" always;
+# Content-Security-Policy (CSP) สำหรับ React + Google Fonts + Google Identity Services (Login with Google)
+add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; frame-src 'self' https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; frame-ancestors 'none'; base-uri 'self'; form-action 'self';" always;
 ```
 *(หมายเหตุ: หากแยก API ไปไว้ที่ Subdomain เช่น `https://api.whrmk.co.th` ให้เพิ่ม `https://api.whrmk.co.th` ลงใน `connect-src` ด้วย)*
 

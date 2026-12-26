@@ -62,8 +62,24 @@
 
 - **ห้ามเชื่อการซ่อนปุ่มบน React UI:** ทุก Endpoint ใน `backend/app/routers/` ต้องตรวจสิทธิ์ซ้ำฝั่งเซิร์ฟเวอร์เสมอ
 - **ตารางตรวจสอบสิทธิ์ขั้นต่ำ:**
-  - ไม่ต้องใช้ Token: `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/token`
-  - ต้องผ่าน `Depends(get_current_user)`: ดู Dashboard, ดูรายการสินค้า/คลัง/คู่ค้า, สแกนบาร์โค้ด, ดูยอดสต็อก/ประวัติ, และสร้างเอกสาร `INBOUND` / `OUTBOUND` / `TRANSFER`
-  - ต้องผ่าน `Depends(require_admin)`: เพิ่ม/แก้ไข/ลบ `Warehouses`, `Locations`, `Suppliers`, `Categories`, `Products`, `Users` และการทำเอกสาร `ADJUSTMENT`
+  - ไม่ต้องใช้ Token: `GET /api/health`, `POST /api/auth/login`, `POST /api/auth/token`, `GET /api/auth/google/config`, `POST /api/auth/google` (และ `POST /api/auth/google/dev-test` เฉพาะ dev — คืน `404` บน Production)
+  - ต้องผ่าน `Depends(get_current_user)`: ดู Dashboard, ดูรายการสินค้า/แบรนด์ (`clients`)/คลัง/คู่ค้า/ใบงานผลิต (`orders`), สแกนบาร์โค้ด, ดูยอดสต็อก/ประวัติ, สร้างเอกสาร `INBOUND` / `OUTBOUND` / `TRANSFER`, อัปเดต `stage`/`delivered_qty`/`note` และเพิ่ม Milestone ใน `POST /api/orders/{id}/milestones`
+  - ต้องผ่าน `Depends(require_admin)`: เพิ่ม/แก้ไข/ลบ `Warehouses`, `Locations`, `Suppliers`, `Categories`, `Clients`, `Products`, `Users`, การทำเอกสาร `ADJUSTMENT`, และสร้าง/ลบ `ProductionOrder` หรือแก้ไข `target_qty`/`due_date`/`priority`/`client_id`/`product_id`/`po_reference`/`packaging_spec`/`subcontractor`
 - **การจำกัดข้อมูลต้นทุน (Cost Confidentiality — ทางเลือกเสริม):**
   หากองค์กรไม่ต้องการให้พนักงาน `staff` เห็นราคาต้นทุนและมูลค่าคลังรวมบนเว็บสาธารณะ ต้องตัดหรือซ่อนค่า `cost_price` และ `total_inventory_value` **ตั้งแต่ชั้น FastAPI Response Serializer** ไม่ใช่ซ่อนแค่ในตาราง React
+
+---
+
+## 5. Google Login (OAuth 2.0 / GIS ID Token Flow) & DEV TEST Guard
+
+1. **Whitelist-Only (ห้ามเปิด Auto-Signup):**
+   - อนุญาตให้เข้าสู่ระบบได้เฉพาะบัญชีที่มี `users.google_sub` หรือ `users.email` (ตัวพิมพ์เล็ก) ตรงกับที่ Admin ลงทะเบียนไว้และ `is_active == True` เท่านั้น บัญชีนอกระบบต้องถูกบล็อกด้วย `HTTP 403` และบันทึก `LOGIN_GOOGLE_DENIED`
+2. **การตรวจ ID Token ฝั่งเซิร์ฟเวอร์ (`POST /api/auth/google`):**
+   - ใช้ `google.oauth2.id_token.verify_oauth2_token` ตรวจสอบ `aud == GOOGLE_CLIENT_ID` และ `email_verified == True`
+   - หากยังไม่ตั้งค่า `GOOGLE_CLIENT_ID` ให้ทำงานแบบ Fail-Closed (คืน `HTTP 503`)
+   - เมื่อผ่านการยืนยันแล้วให้ออก **WHRMK JWT** (`create_access_token` พร้อม `token_version`) เพื่อให้ระบบ RBAC และเพิกถอนเซสชันใช้มาตรฐานเดียวกัน
+3. **การเพิกถอนสิทธิ์เมื่อเปลี่ยนอีเมล Google:**
+   - ใน `PATCH /api/users/{user_id}` หากมีการเปลี่ยน `email` ต้องล้าง `google_sub = None` และบวก `token_version += 1` เพื่อยกเลิกเซสชันเดิมทันที
+4. **การป้องกัน DEV TEST หลุดขึ้น Production:**
+   - `POST /api/auth/google/dev-test` ใช้จำลองล็อกอินด้วยอีเมลที่ผูกไว้ในเครื่องพัฒนาเท่านั้น และต้องตรวจ `if IS_PRODUCTION: raise HTTPException(404)` เสมอ
+   - ฝั่ง Frontend (`LoginPage.tsx`) ต้องซ่อนแผง DEV TEST เมื่อ `import.meta.env.PROD` เป็น `true` หรือ `dev_test_enabled` เป็น `false`

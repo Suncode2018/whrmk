@@ -9,13 +9,31 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+class MenuPermissionFlags(BaseModel):
+    read: bool = False
+    create: bool = False
+    update: bool = False
+
+
+class MenuDefinitionRead(BaseModel):
+    key: str
+    label: str
+    group: str
+    supports_create: bool
+    supports_update: bool
+    admin_only: bool
+
+
 class UserRead(BaseModel):
     id: int
     username: str
+    email: Optional[str] = None
     full_name: str
     role: str
+    approval_status: str = "APPROVED"
     is_active: bool
     created_at: datetime
+    permissions: dict[str, MenuPermissionFlags] = Field(default_factory=dict)
 
 
 class TokenResponse(BaseModel):
@@ -24,33 +42,61 @@ class TokenResponse(BaseModel):
     user: UserRead
 
 
+class GoogleLoginRequest(BaseModel):
+    id_token: str = Field(min_length=10, max_length=4096)
+
+
+class GoogleDevTestLoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=150)
+    full_name: Optional[str] = Field(default=None, max_length=120)
+
+
+class UserApproveRequest(BaseModel):
+    role: str = Field(default="staff", max_length=20)
+    permissions: Optional[dict[str, MenuPermissionFlags]] = None
+
+
+class UserPermissionsUpdate(BaseModel):
+    permissions: dict[str, MenuPermissionFlags]
+
+
+class GoogleAuthConfigResponse(BaseModel):
+    enabled: bool
+    client_id: Optional[str] = None
+    dev_test_enabled: bool
+
+
 class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=64)
+    email: Optional[str] = Field(default=None, max_length=150)
     password: str = Field(min_length=4, max_length=128)
     full_name: str = Field(min_length=1, max_length=120)
-    role: str = "staff"
+    role: str = Field(default="staff", max_length=20)
     is_active: bool = True
+    permissions: Optional[dict[str, MenuPermissionFlags]] = None
 
 
 class UserUpdate(BaseModel):
-    full_name: Optional[str] = None
-    role: Optional[str] = None
+    email: Optional[str] = Field(default=None, max_length=150)
+    full_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    role: Optional[str] = Field(default=None, max_length=20)
     is_active: Optional[bool] = None
-    password: Optional[str] = None
+    password: Optional[str] = Field(default=None, max_length=128)
+    permissions: Optional[dict[str, MenuPermissionFlags]] = None
 
 
 # --- Warehouses & Locations ---
 class WarehouseCreate(BaseModel):
     code: str = Field(min_length=1, max_length=32)
     name: str = Field(min_length=1, max_length=120)
-    address: Optional[str] = None
+    address: Optional[str] = Field(default=None, max_length=255)
     is_active: bool = True
 
 
 class WarehouseUpdate(BaseModel):
-    code: Optional[str] = None
-    name: Optional[str] = None
-    address: Optional[str] = None
+    code: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    address: Optional[str] = Field(default=None, max_length=255)
     is_active: Optional[bool] = None
 
 
@@ -61,21 +107,21 @@ class WarehouseRead(BaseModel):
     address: Optional[str]
     is_active: bool
     location_count: int = 0
-    total_units: int = 0
+    total_units: float = 0.0
 
 
 class LocationCreate(BaseModel):
     warehouse_id: int
     zone: str = Field(min_length=1, max_length=64)
     bin_code: str = Field(min_length=1, max_length=64)
-    description: Optional[str] = None
+    description: Optional[str] = Field(default=None, max_length=200)
     is_active: bool = True
 
 
 class LocationUpdate(BaseModel):
-    zone: Optional[str] = None
-    bin_code: Optional[str] = None
-    description: Optional[str] = None
+    zone: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    bin_code: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    description: Optional[str] = Field(default=None, max_length=200)
     is_active: Optional[bool] = None
 
 
@@ -88,33 +134,36 @@ class LocationRead(BaseModel):
     bin_code: str
     description: Optional[str]
     is_active: bool
-    total_units: int = 0
+    total_units: float = 0.0
 
 
 # --- Suppliers & Categories ---
 class SupplierCreate(BaseModel):
     code: str = Field(min_length=1, max_length=32)
+    legacy_code: Optional[str] = Field(default=None, max_length=64)
     name: str = Field(min_length=1, max_length=150)
-    contact_name: Optional[str] = None
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    address: Optional[str] = None
+    contact_name: Optional[str] = Field(default=None, max_length=120)
+    phone: Optional[str] = Field(default=None, max_length=50)
+    email: Optional[str] = Field(default=None, max_length=120)
+    address: Optional[str] = Field(default=None, max_length=255)
     is_active: bool = True
 
 
 class SupplierUpdate(BaseModel):
-    code: Optional[str] = None
-    name: Optional[str] = None
-    contact_name: Optional[str] = None
-    phone: Optional[str] = None
-    email: Optional[str] = None
-    address: Optional[str] = None
+    code: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    legacy_code: Optional[str] = Field(default=None, max_length=64)
+    name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    contact_name: Optional[str] = Field(default=None, max_length=120)
+    phone: Optional[str] = Field(default=None, max_length=50)
+    email: Optional[str] = Field(default=None, max_length=120)
+    address: Optional[str] = Field(default=None, max_length=255)
     is_active: Optional[bool] = None
 
 
 class SupplierRead(BaseModel):
     id: int
     code: str
+    legacy_code: Optional[str] = None
     name: str
     contact_name: Optional[str]
     phone: Optional[str]
@@ -125,12 +174,12 @@ class SupplierRead(BaseModel):
 
 class CategoryCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    description: Optional[str] = None
+    description: Optional[str] = Field(default=None, max_length=255)
 
 
 class CategoryUpdate(BaseModel):
-    name: Optional[str] = None
-    description: Optional[str] = None
+    name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    description: Optional[str] = Field(default=None, max_length=255)
 
 
 class CategoryRead(BaseModel):
@@ -140,13 +189,62 @@ class CategoryRead(BaseModel):
     product_count: int = 0
 
 
+# --- Clients / Brands ---
+class ClientCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=32)
+    name: str = Field(min_length=1, max_length=150)
+    contact_name: Optional[str] = Field(default=None, max_length=120)
+    phone: Optional[str] = Field(default=None, max_length=50)
+    channels: Optional[str] = Field(default=None, max_length=120)
+    note: Optional[str] = Field(default=None, max_length=500)
+    is_active: bool = True
+
+
+class ClientUpdate(BaseModel):
+    code: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    contact_name: Optional[str] = Field(default=None, max_length=120)
+    phone: Optional[str] = Field(default=None, max_length=50)
+    channels: Optional[str] = Field(default=None, max_length=120)
+    note: Optional[str] = Field(default=None, max_length=500)
+    is_active: Optional[bool] = None
+
+
+class ClientRead(BaseModel):
+    id: int
+    code: str
+    name: str
+    contact_name: Optional[str]
+    phone: Optional[str]
+    channels: Optional[str]
+    note: Optional[str]
+    is_active: bool
+    product_count: int = 0
+    fg_units: float = 0.0
+    active_order_count: int = 0
+    created_at: datetime
+
+
 # --- Products ---
 class ProductCreate(BaseModel):
     sku: str = Field(min_length=1, max_length=64)
+    alt_codes: Optional[str] = Field(default=None, max_length=255)
     barcode: Optional[str] = Field(default=None, max_length=100)
     name: str = Field(min_length=1, max_length=200)
+    nickname: Optional[str] = Field(default=None, max_length=150)
+    thai_name: Optional[str] = Field(default=None, max_length=200)
     category_id: Optional[int] = None
     default_supplier_id: Optional[int] = None
+    client_id: Optional[int] = None
+    item_type: str = Field(default="FG", max_length=10)
+    product_status: str = Field(default="ACTIVE", max_length=20)
+    sales_channel: Optional[str] = Field(default=None, max_length=80)
+    pack_size_label: Optional[str] = Field(default=None, max_length=64)
+    units_per_box: Optional[int] = Field(default=None, ge=1, le=100_000)
+    boxes_per_carton: Optional[int] = Field(default=None, ge=1, le=100_000)
+    box_unit_name: str = Field(default="กล่อง", min_length=1, max_length=32)
+    carton_unit_name: str = Field(default="ลัง", min_length=1, max_length=32)
+    image_url: Optional[str] = Field(default=None, max_length=255)
     unit: str = Field(default="ชิ้น", min_length=1, max_length=32)
     cost_price: float = Field(default=0.0, ge=0.0, le=100_000_000.0)
     selling_price: float = Field(default=0.0, ge=0.0, le=100_000_000.0)
@@ -157,10 +255,23 @@ class ProductCreate(BaseModel):
 
 class ProductUpdate(BaseModel):
     sku: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    alt_codes: Optional[str] = Field(default=None, max_length=255)
     barcode: Optional[str] = Field(default=None, max_length=100)
     name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    nickname: Optional[str] = Field(default=None, max_length=150)
+    thai_name: Optional[str] = Field(default=None, max_length=200)
     category_id: Optional[int] = None
     default_supplier_id: Optional[int] = None
+    client_id: Optional[int] = None
+    item_type: Optional[str] = Field(default=None, max_length=10)
+    product_status: Optional[str] = Field(default=None, max_length=20)
+    sales_channel: Optional[str] = Field(default=None, max_length=80)
+    pack_size_label: Optional[str] = Field(default=None, max_length=64)
+    units_per_box: Optional[int] = Field(default=None, ge=1, le=100_000)
+    boxes_per_carton: Optional[int] = Field(default=None, ge=1, le=100_000)
+    box_unit_name: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    carton_unit_name: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    image_url: Optional[str] = Field(default=None, max_length=255)
     unit: Optional[str] = Field(default=None, min_length=1, max_length=32)
     cost_price: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
     selling_price: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
@@ -172,20 +283,38 @@ class ProductUpdate(BaseModel):
 class ProductRead(BaseModel):
     id: int
     sku: str
+    source_product_id: Optional[int] = None
+    alt_codes: Optional[str] = None
     barcode: Optional[str]
     name: str
+    nickname: Optional[str] = None
+    thai_name: Optional[str] = None
     category_id: Optional[int]
     category_name: Optional[str] = None
     default_supplier_id: Optional[int]
     supplier_name: Optional[str] = None
+    client_id: Optional[int] = None
+    client_code: Optional[str] = None
+    client_name: Optional[str] = None
+    item_type: str = "FG"
+    product_status: str = "ACTIVE"
+    sales_channel: Optional[str] = None
+    pack_size_label: Optional[str] = None
+    units_per_box: Optional[int] = None
+    boxes_per_carton: Optional[int] = None
+    box_unit_name: str = "กล่อง"
+    carton_unit_name: str = "ลัง"
+    image_url: Optional[str] = None
     unit: str
     cost_price: float
     selling_price: float
     min_stock_level: int
     track_lot_expiry: bool
     is_active: bool
-    total_stock: int = 0
+    total_stock: float = 0.0
     is_low_stock: bool = False
+    component_count: int = 0
+    linked_from_skus: list[str] = Field(default_factory=list)
 
 
 # --- Stock Balances & Transactions ---
@@ -195,7 +324,17 @@ class StockBalanceRead(BaseModel):
     sku: str
     barcode: Optional[str]
     product_name: str
+    product_nickname: Optional[str] = None
+    product_thai_name: Optional[str] = None
     category_name: Optional[str]
+    client_id: Optional[int] = None
+    client_name: Optional[str] = None
+    item_type: str = "FG"
+    units_per_box: Optional[int] = None
+    boxes_per_carton: Optional[int] = None
+    box_unit_name: str = "กล่อง"
+    carton_unit_name: str = "ลัง"
+    image_url: Optional[str] = None
     unit: str
     cost_price: float
     min_stock_level: int
@@ -208,7 +347,7 @@ class StockBalanceRead(BaseModel):
     bin_code: str
     lot_number: str
     expiry_date: Optional[date]
-    quantity: int
+    quantity: float
     days_until_expiry: Optional[int]
     expiry_status: str  # NORMAL | NEAR_EXPIRY | EXPIRED | NO_EXPIRY
     updated_at: datetime
@@ -220,9 +359,13 @@ class StockOperationItemInput(BaseModel):
     to_location_id: Optional[int] = None
     lot_number: Optional[str] = Field(default="-", max_length=80)
     expiry_date: Optional[date] = None
-    quantity: int = Field(default=0, ge=-1_000_000, le=1_000_000)
-    counted_quantity: Optional[int] = Field(default=None, ge=0, le=1_000_000)
+    quantity: float = Field(default=0.0, ge=-100_000_000.0, le=100_000_000.0)
+    counted_quantity: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
     unit_cost: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
+    input_qty: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
+    input_unit: Optional[str] = Field(default=None, max_length=32)
+    units_per_input: Optional[float] = Field(default=None, gt=0.0, le=100_000_000.0)
+    calc_note: Optional[str] = Field(default=None, max_length=200)
 
 
 class StockTransactionCreate(BaseModel):
@@ -245,8 +388,12 @@ class StockTransactionItemRead(BaseModel):
     to_location_label: Optional[str] = None
     lot_number: str
     expiry_date: Optional[date]
-    quantity: int
+    quantity: float
     unit_cost: float
+    input_qty: Optional[float] = None
+    input_unit: Optional[str] = None
+    units_per_input: Optional[float] = None
+    calc_note: Optional[str] = None
 
 
 class StockTransactionRead(BaseModel):
@@ -273,18 +420,157 @@ class FefoSuggestionItem(BaseModel):
     bin_code: str
     lot_number: str
     expiry_date: Optional[date]
-    available_qty: int
-    suggested_qty: int
+    available_qty: float
+    suggested_qty: float
+
+
+# --- Production Orders & Milestones ---
+class ProductionMilestoneCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=150)
+    stage: Optional[str] = Field(default=None, max_length=30)
+    milestone_date: Optional[date] = None
+    qty: Optional[int] = Field(default=None, ge=0, le=100_000_000)
+    note: Optional[str] = Field(default=None, max_length=300)
+
+
+class ProductionMilestoneRead(BaseModel):
+    id: int
+    order_id: int
+    title: str
+    stage: Optional[str]
+    milestone_date: Optional[date]
+    qty: Optional[int]
+    note: Optional[str]
+    created_by: int
+    created_by_name: str
+    created_at: datetime
+
+
+class ProductionOrderCreate(BaseModel):
+    order_no: Optional[str] = Field(default=None, max_length=40)
+    client_id: int
+    product_id: int
+    po_reference: Optional[str] = Field(default=None, max_length=80)
+    sales_channel: Optional[str] = Field(default=None, max_length=80)
+    target_qty: int = Field(gt=0, le=100_000_000)
+    delivered_qty: int = Field(default=0, ge=0, le=100_000_000)
+    stage: str = Field(default="BACKLOG", max_length=30)
+    priority: str = Field(default="NORMAL", max_length=20)
+    packaging_spec: Optional[str] = Field(default=None, max_length=200)
+    subcontractor: Optional[str] = Field(default=None, max_length=120)
+    rm_ready_date: Optional[date] = None
+    pm_ready_date: Optional[date] = None
+    due_date: Optional[date] = None
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class ProductionOrderUpdate(BaseModel):
+    client_id: Optional[int] = None
+    product_id: Optional[int] = None
+    po_reference: Optional[str] = Field(default=None, max_length=80)
+    sales_channel: Optional[str] = Field(default=None, max_length=80)
+    target_qty: Optional[int] = Field(default=None, gt=0, le=100_000_000)
+    delivered_qty: Optional[int] = Field(default=None, ge=0, le=100_000_000)
+    stage: Optional[str] = Field(default=None, max_length=30)
+    priority: Optional[str] = Field(default=None, max_length=20)
+    packaging_spec: Optional[str] = Field(default=None, max_length=200)
+    subcontractor: Optional[str] = Field(default=None, max_length=120)
+    rm_ready_date: Optional[date] = None
+    pm_ready_date: Optional[date] = None
+    due_date: Optional[date] = None
+    note: Optional[str] = Field(default=None, max_length=500)
+
+
+class ProductionOrderRead(BaseModel):
+    id: int
+    order_no: str
+    client_id: int
+    client_code: str
+    client_name: str
+    product_id: int
+    product_sku: str
+    product_name: str
+    product_unit: str
+    product_image_url: Optional[str] = None
+    units_per_box: Optional[int] = None
+    boxes_per_carton: Optional[int] = None
+    po_reference: Optional[str]
+    sales_channel: Optional[str]
+    target_qty: int
+    delivered_qty: int
+    remaining_qty: int
+    stage: str
+    priority: str
+    packaging_spec: Optional[str]
+    subcontractor: Optional[str]
+    rm_ready_date: Optional[date]
+    pm_ready_date: Optional[date]
+    due_date: Optional[date]
+    note: Optional[str]
+    created_by: int
+    created_by_name: str
+    created_at: datetime
+    updated_at: datetime
+    milestones: list[ProductionMilestoneRead] = []
 
 
 class DashboardSummary(BaseModel):
     total_products: int
-    total_units_in_stock: int
+    total_units_in_stock: float
     total_inventory_value: float
     low_stock_count: int
     near_expiry_count: int
     expired_count: int
     warehouse_count: int
+    client_count: int = 0
+    active_orders_count: int = 0
+    urgent_backlog_count: int = 0
+    fg_units: float = 0.0
+    rm_units: float = 0.0
+    pkg_units: float = 0.0
     low_stock_items: list[ProductRead]
     near_expiry_items: list[StockBalanceRead]
     recent_transactions: list[StockTransactionRead]
+    urgent_orders: list[ProductionOrderRead] = []
+
+
+# --- Product Components (FG <-> PKG/RM/BULK/SEMI) & Packaging Config ---
+class ProductComponentCreate(BaseModel):
+    component_product_id: int
+    qty_per_fg: float = Field(default=1.0, gt=0.0, le=1_000_000.0)
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
+class ProductComponentBatchCreate(BaseModel):
+    items: list[ProductComponentCreate] = Field(min_length=1, max_length=100)
+
+
+class ProductComponentUpdate(BaseModel):
+    qty_per_fg: Optional[float] = Field(default=None, gt=0.0, le=1_000_000.0)
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
+class ProductComponentRead(BaseModel):
+    id: int
+    fg_product_id: int
+    component_product_id: int
+    component_sku: str
+    component_name: str
+    component_nickname: Optional[str] = None
+    component_item_type: str
+    component_unit: str
+    component_total_stock: float = 0.0
+    component_units_per_box: Optional[int] = None
+    component_box_unit_name: str = "กล่อง"
+    component_boxes_per_carton: Optional[int] = None
+    component_carton_unit_name: str = "ลัง"
+    qty_per_fg: float
+    note: Optional[str] = None
+    updated_at: datetime
+
+
+class ProductPackagingUpdate(BaseModel):
+    box_unit_name: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    units_per_box: Optional[int] = Field(default=None, ge=1, le=100_000)
+    carton_unit_name: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    boxes_per_carton: Optional[int] = Field(default=None, ge=1, le=100_000)

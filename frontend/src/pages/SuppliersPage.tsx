@@ -7,7 +7,9 @@ import { useAuth } from '../context/AuthContext';
 import type { Supplier } from '../types';
 
 export const SuppliersPage: React.FC = () => {
-  const { isAdmin } = useAuth();
+  const { can } = useAuth();
+  const canCreate = can('suppliers', 'create');
+  const canUpdate = can('suppliers', 'update');
   const qc = useQueryClient();
 
   const [q, setQ] = useState('');
@@ -16,6 +18,7 @@ export const SuppliersPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const [code, setCode] = useState('');
+  const [legacyCode, setLegacyCode] = useState('');
   const [name, setName] = useState('');
   const [contactName, setContactName] = useState('');
   const [phone, setPhone] = useState('');
@@ -34,6 +37,7 @@ export const SuppliersPage: React.FC = () => {
   const openCreate = () => {
     setEditing(null);
     setCode('');
+    setLegacyCode('');
     setName('');
     setContactName('');
     setPhone('');
@@ -47,6 +51,7 @@ export const SuppliersPage: React.FC = () => {
   const openEdit = (s: Supplier) => {
     setEditing(s);
     setCode(s.code);
+    setLegacyCode(s.legacy_code || '');
     setName(s.name);
     setContactName(s.contact_name || '');
     setPhone(s.phone || '');
@@ -61,6 +66,7 @@ export const SuppliersPage: React.FC = () => {
     mutationFn: () => {
       const payload = {
         code,
+        legacy_code: legacyCode.trim() || null,
         name,
         contact_name: contactName || null,
         phone: phone || null,
@@ -98,7 +104,7 @@ export const SuppliersPage: React.FC = () => {
             จัดการรายชื่อผู้จัดจำหน่ายสำหรับอ้างอิงในใบรับสินค้าเข้าคลัง
           </p>
         </div>
-        {isAdmin && (
+        {canCreate && (
           <button type="button" onClick={openCreate} className="owui-btn-primary">
             <Plus className="w-4 h-4" />
             <span>เพิ่มคู่ค้าใหม่</span>
@@ -112,7 +118,7 @@ export const SuppliersPage: React.FC = () => {
           type="text"
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="ค้นหารหัสคู่ค้า ชื่อบริษัท หรือผู้ติดต่อ..."
+          placeholder="ค้นหารหัสคู่ค้า (SUP-xxxx / รหัสเดิม), ชื่อบริษัท หรือผู้ติดต่อ..."
           className="owui-pill-input pl-11"
         />
       </div>
@@ -127,7 +133,7 @@ export const SuppliersPage: React.FC = () => {
                 <th className="owui-table-th">ผู้ติดต่อ</th>
                 <th className="owui-table-th">โทรศัพท์ / อีเมล</th>
                 <th className="owui-table-th text-center">สถานะ</th>
-                {isAdmin && <th className="owui-table-th text-right">จัดการ</th>}
+                {canUpdate && <th className="owui-table-th text-right">จัดการ</th>}
               </tr>
             </thead>
             <tbody>
@@ -150,7 +156,12 @@ export const SuppliersPage: React.FC = () => {
                     className="hover:bg-neutral-50 dark:hover:bg-white/[0.03]"
                   >
                     <td className="owui-table-td font-mono text-xs font-semibold">
-                      {s.code}
+                      <div>{s.code}</div>
+                      {s.legacy_code && s.legacy_code !== s.code && (
+                        <div className="text-[10px] font-normal text-neutral-400">
+                          เดิม: {s.legacy_code}
+                        </div>
+                      )}
                     </td>
                     <td className="owui-table-td">
                       <div className="font-medium text-neutral-900 dark:text-neutral-100">
@@ -174,7 +185,7 @@ export const SuppliersPage: React.FC = () => {
                         {s.is_active ? 'ปกติ' : 'ระงับ'}
                       </span>
                     </td>
-                    {isAdmin && (
+                    {canUpdate && (
                       <td className="owui-table-td text-right">
                         <button
                           type="button"
@@ -211,7 +222,7 @@ export const SuppliersPage: React.FC = () => {
               {error}
             </div>
           )}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium mb-1">รหัสคู่ค้า *</label>
               <input
@@ -219,20 +230,30 @@ export const SuppliersPage: React.FC = () => {
                 required
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
-                placeholder="SUP-004"
+                placeholder="SUP-0001"
                 className="owui-input font-mono"
               />
             </div>
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-medium mb-1">ชื่อบริษัท / คู่ค้า *</label>
+            <div>
+              <label className="block text-xs font-medium mb-1">รหัสเดิม (Legacy Code)</label>
               <input
                 type="text"
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="owui-input"
+                value={legacyCode}
+                onChange={(e) => setLegacyCode(e.target.value)}
+                placeholder="เช่น 20001 หรือ ค004"
+                className="owui-input font-mono"
               />
             </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">ชื่อบริษัท / คู่ค้า *</label>
+            <input
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="owui-input"
+            />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>

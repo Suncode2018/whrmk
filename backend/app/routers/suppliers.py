@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, or_, select
 
 from app.core.database import get_session
-from app.core.security import get_current_user, require_admin
+from app.core.permissions import require_any_read, require_permission
 from app.models.entities import Supplier, User
 from app.schemas.api_schemas import SupplierCreate, SupplierRead, SupplierUpdate
 
@@ -13,7 +13,7 @@ router = APIRouter(tags=["Suppliers"])
 @router.get("/api/suppliers", response_model=list[SupplierRead])
 def list_suppliers(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(get_current_user)],
+    _user: Annotated[User, Depends(require_any_read("suppliers", "operations", "products"))],
     q: Optional[str] = Query(default=None),
     active_only: bool = Query(default=False),
 ) -> list[SupplierRead]:
@@ -25,6 +25,7 @@ def list_suppliers(
         stmt = stmt.where(
             or_(
                 Supplier.code.ilike(kw),  # type: ignore[attr-defined]
+                Supplier.legacy_code.ilike(kw),  # type: ignore[union-attr]
                 Supplier.name.ilike(kw),  # type: ignore[attr-defined]
                 Supplier.contact_name.ilike(kw),  # type: ignore[union-attr]
             )
@@ -37,7 +38,7 @@ def list_suppliers(
 def create_supplier(
     payload: SupplierCreate,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    _admin: Annotated[User, Depends(require_permission("suppliers", "create"))],
 ) -> SupplierRead:
     code = payload.code.strip().upper()
     if session.exec(select(Supplier).where(Supplier.code == code)).first():
@@ -45,6 +46,7 @@ def create_supplier(
 
     supplier = Supplier(
         code=code,
+        legacy_code=(payload.legacy_code or "").strip().upper() or None,
         name=payload.name.strip(),
         contact_name=(payload.contact_name or "").strip() or None,
         phone=(payload.phone or "").strip() or None,
@@ -63,7 +65,7 @@ def update_supplier(
     supplier_id: int,
     payload: SupplierUpdate,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    _admin: Annotated[User, Depends(require_permission("suppliers", "update"))],
 ) -> SupplierRead:
     supplier = session.get(Supplier, supplier_id)
     if not supplier:
@@ -79,6 +81,8 @@ def update_supplier(
         if dup:
             raise HTTPException(status_code=400, detail=f"รหัสคู่ค้า {new_code} ซ้ำในระบบ")
         supplier.code = new_code
+    if "legacy_code" in payload.model_fields_set:
+        supplier.legacy_code = (payload.legacy_code or "").strip().upper() or None
     if payload.name is not None:
         supplier.name = payload.name.strip()
     if payload.contact_name is not None:

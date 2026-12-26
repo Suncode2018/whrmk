@@ -1,12 +1,24 @@
 import logging
+import re
+import secrets
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token as google_id_token
+from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.audit import log_security_event
-from app.core.config import MIN_PASSWORD_LENGTH
+from app.core.config import GOOGLE_CLIENT_ID, IS_PRODUCTION, MIN_PASSWORD_LENGTH
 from app.core.database import get_session
+from app.core.permissions import (
+    DEFAULT_STAFF_PERMISSIONS,
+    MENU_DEFINITIONS,
+    get_user_permissions,
+    set_user_permissions,
+    summarize_permissions,
+)
 from app.core.rate_limit import extract_client_ip, login_rate_limiter
 from app.core.security import (
     create_access_token,
@@ -15,16 +27,39 @@ from app.core.security import (
     require_admin,
     verify_password_constant_time,
 )
-from app.models.entities import User
+from app.models.entities import User, UserMenuPermission
 from app.schemas.api_schemas import (
+    GoogleAuthConfigResponse,
+    GoogleDevTestLoginRequest,
+    GoogleLoginRequest,
     LoginRequest,
+    MenuDefinitionRead,
+    MenuPermissionFlags,
     TokenResponse,
+    UserApproveRequest,
     UserCreate,
+    UserPermissionsUpdate,
     UserRead,
     UserUpdate,
 )
 
 router = APIRouter(tags=["Auth & Users"])
+
+
+def _build_user_read(session: Session, user: User) -> UserRead:
+    raw_perms = get_user_permissions(session, user)
+    perms = {k: MenuPermissionFlags(**v) for k, v in raw_perms.items()}
+    return UserRead(
+        id=user.id,  # type: ignore[arg-type]
+        username=user.username,
+        email=user.email,
+        full_name=user.full_name,
+        role=user.role,
+        approval_status=user.approval_status,
+        is_active=user.is_active,
+        created_at=user.created_at,
+        permissions=perms,
+    )
 
 
 def _authenticate(
@@ -59,6 +94,30 @@ def _authenticate(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="ชื่อผู้ใช้งานหรือรหัสผ่านไม่ถูกต้อง",
         )
+    if user.approval_status == "PENDING":
+        login_rate_limiter.record_failure(client_ip, cleaned_username)
+        log_security_event(
+            "LOGIN_GOOGLE_PENDING",
+            actor=user.username,
+            client_ip=client_ip,
+            level=logging.WARNING,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="บัญชีของคุณอยู่ระหว่างรอผู้ดูแลระบบ (Admin) อนุมัติ กรุณาติดต่อผู้ดูแลระบบ",
+        )
+    if user.approval_status == "REJECTED":
+        login_rate_limiter.record_failure(client_ip, cleaned_username)
+        log_security_event(
+            "LOGIN_GOOGLE_REJECTED",
+            actor=user.username,
+            client_ip=client_ip,
+            level=logging.WARNING,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="คำขอเข้าใช้งานของบัญชีนี้ถูกปฏิเสธ กรุณาติดต่อผู้ดูแลระบบ",
+        )
     if not user.is_active:
         login_rate_limiter.record_failure(client_ip, cleaned_username)
         log_security_event(
@@ -88,7 +147,7 @@ def _authenticate(
     )
     return TokenResponse(
         access_token=token,
-        user=UserRead.model_validate(user, from_attributes=True),
+        user=_build_user_read(session, user),
     )
 
 
@@ -115,11 +174,257 @@ def login_oauth_form(
     return {"access_token": resp.access_token, "token_type": "bearer"}
 
 
+def _normalize_email(raw: str | None) -> str | None:
+    if raw is None:
+        return None
+    cleaned = raw.strip().lower()
+    return cleaned if cleaned else None
+
+
+def _generate_unique_username(session: Session, email: str) -> str:
+    local_part = email.split("@", 1)[0].lower()
+    base = re.sub(r"[^a-z0-9._-]", "_", local_part).strip("._-") or "google_user"
+    base = base[:50]
+    candidate = base
+    suffix = 2
+    while session.exec(select(User).where(User.username == candidate)).first():
+        candidate = f"{base[:45]}_{suffix}"
+        suffix += 1
+    return candidate
+
+
+def _issue_google_session(
+    session: Session,
+    email: str,
+    google_sub: str | None,
+    client_ip: str,
+    *,
+    full_name: str | None = None,
+    is_dev_test: bool = False,
+) -> TokenResponse:
+    cleaned_email = email.strip().lower()
+    try:
+        login_rate_limiter.check_allowed(client_ip, cleaned_email)
+    except HTTPException:
+        log_security_event(
+            "LOGIN_RATE_LIMITED",
+            actor=cleaned_email or "empty",
+            client_ip=client_ip,
+            detail="provider=google_dev_test" if is_dev_test else "provider=google",
+            level=logging.WARNING,
+        )
+        raise
+
+    user: User | None = None
+    if google_sub and not is_dev_test:
+        user = session.exec(select(User).where(User.google_sub == google_sub)).first()
+    if not user:
+        user = session.exec(
+            select(User).where(func.lower(User.email) == cleaned_email)
+        ).first()
+
+    if not user:
+        # Auto-create a PENDING access request; NEVER grant access or issue JWT until Admin approves.
+        new_username = _generate_unique_username(session, cleaned_email)
+        display_name = (full_name or "").strip() or cleaned_email.split("@", 1)[0]
+        pending_user = User(
+            username=new_username,
+            email=cleaned_email,
+            google_sub=google_sub if (google_sub and not is_dev_test) else None,
+            password_hash=hash_password(secrets.token_urlsafe(32)),
+            full_name=display_name[:120],
+            role="staff",
+            approval_status="PENDING",
+            is_active=False,
+            token_version=1,
+        )
+        session.add(pending_user)
+        session.commit()
+        session.refresh(pending_user)
+
+        log_security_event(
+            "LOGIN_GOOGLE_PENDING_CREATED",
+            actor=pending_user.username,
+            client_ip=client_ip,
+            target=cleaned_email,
+            detail="mode=dev_test" if is_dev_test else "mode=oauth",
+            level=logging.WARNING,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="ส่งคำขอเข้าใช้งานด้วยบัญชี Google เรียบร้อยแล้ว กรุณารอผู้ดูแลระบบ (Admin) อนุมัติก่อนเข้าใช้งาน",
+        )
+
+    if user.approval_status == "PENDING":
+        log_security_event(
+            "LOGIN_GOOGLE_PENDING",
+            actor=user.username,
+            client_ip=client_ip,
+            target=cleaned_email,
+            level=logging.WARNING,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="บัญชีของคุณอยู่ระหว่างรอผู้ดูแลระบบ (Admin) อนุมัติ กรุณาติดต่อผู้ดูแลระบบ",
+        )
+
+    if user.approval_status == "REJECTED":
+        log_security_event(
+            "LOGIN_GOOGLE_REJECTED",
+            actor=user.username,
+            client_ip=client_ip,
+            target=cleaned_email,
+            level=logging.WARNING,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="คำขอเข้าใช้งานของบัญชีนี้ถูกปฏิเสธ กรุณาติดต่อผู้ดูแลระบบ",
+        )
+
+    if not user.is_active:
+        login_rate_limiter.record_failure(client_ip, cleaned_email)
+        log_security_event(
+            "LOGIN_INACTIVE_USER",
+            actor=user.username,
+            client_ip=client_ip,
+            detail="provider=google",
+            level=logging.WARNING,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="บัญชีผู้ใช้นี้ถูกระงับการใช้งาน",
+        )
+
+    if google_sub and not user.google_sub and not is_dev_test:
+        existing_sub = session.exec(
+            select(User).where(User.google_sub == google_sub)
+        ).first()
+        if not existing_sub:
+            user.google_sub = google_sub
+            session.add(user)
+            session.commit()
+            session.refresh(user)
+
+    login_rate_limiter.record_success(client_ip, cleaned_email)
+    log_security_event(
+        "LOGIN_GOOGLE_DEV_TEST" if is_dev_test else "LOGIN_GOOGLE_SUCCESS",
+        actor=user.username,
+        client_ip=client_ip,
+        target=cleaned_email,
+        detail=f"role={user.role}",
+    )
+
+    token = create_access_token(
+        subject=user.username,
+        user_id=user.id,  # type: ignore[arg-type]
+        role=user.role,
+        token_version=user.token_version,
+    )
+    return TokenResponse(
+        access_token=token,
+        user=_build_user_read(session, user),
+    )
+
+
+@router.get("/api/auth/google/config", response_model=GoogleAuthConfigResponse)
+def get_google_auth_config() -> GoogleAuthConfigResponse:
+    return GoogleAuthConfigResponse(
+        enabled=bool(GOOGLE_CLIENT_ID),
+        client_id=GOOGLE_CLIENT_ID or None,
+        dev_test_enabled=not IS_PRODUCTION,
+    )
+
+
+@router.post("/api/auth/google", response_model=TokenResponse)
+def login_google(
+    payload: GoogleLoginRequest,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+) -> TokenResponse:
+    client_ip = extract_client_ip(request)
+    if not GOOGLE_CLIENT_ID:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="ยังไม่ได้ตั้งค่า GOOGLE_CLIENT_ID บนเซิร์ฟเวอร์",
+        )
+
+    try:
+        id_info = google_id_token.verify_oauth2_token(
+            payload.id_token,
+            google_requests.Request(),
+            GOOGLE_CLIENT_ID,
+        )
+    except ValueError as exc:
+        log_security_event(
+            "LOGIN_GOOGLE_INVALID_TOKEN",
+            actor="anonymous",
+            client_ip=client_ip,
+            level=logging.WARNING,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="โทเคน Google ไม่ถูกต้องหรือหมดอายุ",
+        ) from exc
+
+    email = id_info.get("email")
+    email_verified = id_info.get("email_verified")
+    google_sub = id_info.get("sub")
+
+    if not email or not email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="อีเมล Google นี้ยังไม่ได้รับการยืนยัน (email_verified)",
+        )
+
+    return _issue_google_session(
+        session,
+        email=email,
+        google_sub=google_sub,
+        client_ip=client_ip,
+        full_name=id_info.get("name"),
+        is_dev_test=False,
+    )
+
+
+@router.post("/api/auth/google/dev-test", response_model=TokenResponse)
+def login_google_dev_test(
+    payload: GoogleDevTestLoginRequest,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+) -> TokenResponse:
+    if IS_PRODUCTION:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+    cleaned_email = _normalize_email(payload.email)
+    if not cleaned_email or "@" not in cleaned_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="กรุณาระบุอีเมลให้ถูกต้อง",
+        )
+
+    return _issue_google_session(
+        session,
+        email=cleaned_email,
+        google_sub=f"dev-google-{cleaned_email}",
+        client_ip=extract_client_ip(request),
+        full_name=payload.full_name,
+        is_dev_test=True,
+    )
+
+
+@router.get("/api/auth/menus", response_model=list[MenuDefinitionRead])
+def list_menu_definitions(
+    _user: Annotated[User, Depends(get_current_user)],
+) -> list[MenuDefinitionRead]:
+    return [MenuDefinitionRead(**m) for m in MENU_DEFINITIONS]
+
+
 @router.get("/api/auth/me", response_model=UserRead)
 def get_me(
     current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_session)],
 ) -> UserRead:
-    return UserRead.model_validate(current_user, from_attributes=True)
+    return _build_user_read(session, current_user)
 
 
 @router.get("/api/users", response_model=list[UserRead])
@@ -128,7 +433,7 @@ def list_users(
     _admin: Annotated[User, Depends(require_admin)],
 ) -> list[UserRead]:
     users = session.exec(select(User).order_by(User.id)).all()
-    return [UserRead.model_validate(u, from_attributes=True) for u in users]
+    return [_build_user_read(session, u) for u in users]
 
 
 @router.post("/api/users", response_model=UserRead, status_code=201)
@@ -139,6 +444,7 @@ def create_user(
     current_admin: Annotated[User, Depends(require_admin)],
 ) -> UserRead:
     uname = payload.username.strip()
+    email = _normalize_email(payload.email)
     if len(payload.password) < MIN_PASSWORD_LENGTH:
         raise HTTPException(
             status_code=400,
@@ -146,11 +452,14 @@ def create_user(
         )
     if session.exec(select(User).where(User.username == uname)).first():
         raise HTTPException(status_code=400, detail="ชื่อผู้ใช้งาน (Username) นี้มีในระบบแล้ว")
+    if email and session.exec(select(User).where(func.lower(User.email) == email)).first():
+        raise HTTPException(status_code=400, detail="อีเมล Google นี้ถูกผูกกับบัญชีอื่นแล้ว")
     if payload.role not in ("admin", "staff"):
         raise HTTPException(status_code=400, detail="บทบาทต้องเป็น admin หรือ staff เท่านั้น")
 
     user = User(
         username=uname,
+        email=email,
         password_hash=hash_password(payload.password),
         full_name=payload.full_name.strip(),
         role=payload.role,
@@ -158,6 +467,14 @@ def create_user(
         token_version=1,
     )
     session.add(user)
+    session.flush()
+    if user.role != "admin":
+        initial_perms = (
+            payload.permissions
+            if payload.permissions is not None
+            else DEFAULT_STAFF_PERMISSIONS
+        )
+        set_user_permissions(session, user.id, initial_perms)  # type: ignore[arg-type]
     session.commit()
     session.refresh(user)
 
@@ -168,7 +485,77 @@ def create_user(
         target=user.username,
         detail=f"role={user.role}",
     )
-    return UserRead.model_validate(user, from_attributes=True)
+    return _build_user_read(session, user)
+
+
+@router.post("/api/users/{user_id}/approve", response_model=UserRead)
+def approve_user(
+    user_id: int,
+    payload: UserApproveRequest,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    current_admin: Annotated[User, Depends(require_admin)],
+) -> UserRead:
+    user = session.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="ไม่พบผู้ใช้งาน")
+    if payload.role not in ("admin", "staff"):
+        raise HTTPException(status_code=400, detail="บทบาทต้องเป็น admin หรือ staff")
+
+    user.approval_status = "APPROVED"
+    user.is_active = True
+    user.role = payload.role
+    if user.role != "admin":
+        if payload.permissions is not None:
+            set_user_permissions(session, user.id, payload.permissions)  # type: ignore[arg-type]
+        else:
+            existing_perm = session.exec(
+                select(UserMenuPermission).where(UserMenuPermission.user_id == user.id)
+            ).first()
+            if not existing_perm:
+                set_user_permissions(session, user.id, DEFAULT_STAFF_PERMISSIONS)  # type: ignore[arg-type]
+    user.token_version += 1
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+
+    log_security_event(
+        "USER_APPROVED",
+        actor=current_admin.username,
+        client_ip=extract_client_ip(request),
+        target=user.username,
+        detail=f"role={user.role}",
+    )
+    return _build_user_read(session, user)
+
+
+@router.post("/api/users/{user_id}/reject", response_model=UserRead)
+def reject_user(
+    user_id: int,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    current_admin: Annotated[User, Depends(require_admin)],
+) -> UserRead:
+    user = session.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="ไม่พบผู้ใช้งาน")
+    if user.id == current_admin.id:
+        raise HTTPException(status_code=400, detail="ไม่สามารถปฏิเสธบัญชีของตนเองได้")
+
+    user.approval_status = "REJECTED"
+    user.is_active = False
+    user.token_version += 1
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+
+    log_security_event(
+        "USER_REJECTED",
+        actor=current_admin.username,
+        client_ip=extract_client_ip(request),
+        target=user.username,
+    )
+    return _build_user_read(session, user)
 
 
 @router.patch("/api/users/{user_id}", response_model=UserRead)
@@ -195,6 +582,21 @@ def update_user(
     if payload.full_name is not None:
         user.full_name = payload.full_name.strip()
         changes.append("full_name")
+    if "email" in payload.model_fields_set:
+        new_email = _normalize_email(payload.email)
+        if new_email:
+            dup_email = session.exec(
+                select(User).where(func.lower(User.email) == new_email, User.id != user_id)
+            ).first()
+            if dup_email:
+                raise HTTPException(
+                    status_code=400, detail="อีเมล Google นี้ถูกผูกกับบัญชีอื่นแล้ว"
+                )
+        if new_email != user.email:
+            user.email = new_email
+            user.google_sub = None
+            revoke_session = True
+            changes.append("email")
     if payload.role is not None:
         if payload.role not in ("admin", "staff"):
             raise HTTPException(status_code=400, detail="บทบาทต้องเป็น admin หรือ staff")
@@ -216,6 +618,11 @@ def update_user(
         revoke_session = True
         changes.append("password_reset")
 
+    if payload.permissions is not None and user.role != "admin":
+        set_user_permissions(session, user.id, payload.permissions)  # type: ignore[arg-type]
+        revoke_session = True
+        changes.append("permissions")
+
     if revoke_session:
         user.token_version += 1
 
@@ -230,4 +637,107 @@ def update_user(
         target=user.username,
         detail=",".join(changes) if changes else "no_change",
     )
-    return UserRead.model_validate(user, from_attributes=True)
+    return _build_user_read(session, user)
+
+
+@router.patch("/api/users/{user_id}/permissions", response_model=UserRead)
+def update_user_permissions(
+    user_id: int,
+    payload: UserPermissionsUpdate,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    current_admin: Annotated[User, Depends(require_admin)],
+) -> UserRead:
+    user = session.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="ไม่พบผู้ใช้งาน")
+    if user.role == "admin":
+        raise HTTPException(
+            status_code=400,
+            detail="ผู้ดูแลระบบ (Admin) ได้รับสิทธิ์ครบทุกเมนูอัตโนมัติ",
+        )
+
+    normalized = set_user_permissions(session, user.id, payload.permissions)  # type: ignore[arg-type]
+    user.token_version += 1
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+
+    log_security_event(
+        "USER_PERMISSIONS_UPDATED",
+        actor=current_admin.username,
+        client_ip=extract_client_ip(request),
+        target=user.username,
+        detail=summarize_permissions(normalized),
+    )
+    return _build_user_read(session, user)
+
+
+@router.post("/api/users/{user_id}/approve", response_model=UserRead)
+def approve_user(
+    user_id: int,
+    payload: UserApproveRequest,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    current_admin: Annotated[User, Depends(require_admin)],
+) -> UserRead:
+    user = session.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="ไม่พบผู้ใช้งาน")
+    if payload.role not in ("admin", "staff"):
+        raise HTTPException(status_code=400, detail="บทบาทต้องเป็น admin หรือ staff")
+
+    user.approval_status = "APPROVED"
+    user.is_active = True
+    user.role = payload.role
+    if user.role != "admin":
+        if payload.permissions is not None:
+            set_user_permissions(session, user.id, payload.permissions)  # type: ignore[arg-type]
+        else:
+            existing_perm = session.exec(
+                select(UserMenuPermission).where(UserMenuPermission.user_id == user.id)
+            ).first()
+            if not existing_perm:
+                set_user_permissions(session, user.id, DEFAULT_STAFF_PERMISSIONS)  # type: ignore[arg-type]
+    user.token_version += 1
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+
+    log_security_event(
+        "USER_APPROVED",
+        actor=current_admin.username,
+        client_ip=extract_client_ip(request),
+        target=user.username,
+        detail=f"role={user.role}",
+    )
+    return _build_user_read(session, user)
+
+
+@router.post("/api/users/{user_id}/reject", response_model=UserRead)
+def reject_user(
+    user_id: int,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    current_admin: Annotated[User, Depends(require_admin)],
+) -> UserRead:
+    user = session.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="ไม่พบผู้ใช้งาน")
+    if user.id == current_admin.id:
+        raise HTTPException(status_code=400, detail="ไม่สามารถปฏิเสธบัญชีของตนเองได้")
+
+    user.approval_status = "REJECTED"
+    user.is_active = False
+    user.token_version += 1
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+
+    log_security_event(
+        "USER_REJECTED",
+        actor=current_admin.username,
+        client_ip=extract_client_ip(request),
+        target=user.username,
+    )
+    return _build_user_read(session, user)

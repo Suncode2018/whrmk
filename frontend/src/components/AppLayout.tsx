@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   Boxes,
   Building2,
+  ClipboardList,
   History,
   LayoutDashboard,
   LogOut,
@@ -12,15 +13,17 @@ import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus,
+  Store,
   Sun,
   Truck,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import type { MenuKey } from '../types';
 
 interface NavItem {
+  menuKey: MenuKey;
   to: string;
   label: string;
   icon: React.FC<{ className?: string }>;
@@ -29,18 +32,20 @@ interface NavItem {
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { to: '/', label: 'ภาพรวมคลังสินค้า', icon: LayoutDashboard, group: 'ปฏิบัติการ (Operations)' },
-  { to: '/operations', label: 'รับเข้า / เบิกออก / โอนย้าย', icon: ArrowLeftRight, group: 'ปฏิบัติการ (Operations)' },
-  { to: '/inventory', label: 'ยอดสต็อกตามคลัง & ล็อต', icon: Boxes, group: 'ปฏิบัติการ (Operations)' },
-  { to: '/ledger', label: 'ประวัติความเคลื่อนไหว', icon: History, group: 'ปฏิบัติการ (Operations)' },
-  { to: '/products', label: 'สินค้า & บาร์โค้ด', icon: Package, group: 'ข้อมูลหลัก (Master Data)' },
-  { to: '/warehouses', label: 'คลัง & โซนชั้นวาง', icon: Building2, group: 'ข้อมูลหลัก (Master Data)' },
-  { to: '/suppliers', label: 'คู่ค้า (Suppliers)', icon: Truck, group: 'ข้อมูลหลัก (Master Data)' },
-  { to: '/users', label: 'ผู้ใช้งานระบบ', icon: Users, adminOnly: true, group: 'ระบบ (System)' },
+  { menuKey: 'dashboard', to: '/', label: 'ภาพรวม', icon: LayoutDashboard, group: 'งานคลัง' },
+  { menuKey: 'orders', to: '/orders', label: 'งานค้างส่ง', icon: ClipboardList, group: 'งานคลัง' },
+  { menuKey: 'operations', to: '/operations', label: 'รับเข้า-เบิกออก', icon: ArrowLeftRight, group: 'งานคลัง' },
+  { menuKey: 'inventory', to: '/inventory', label: 'ยอดสต็อก', icon: Boxes, group: 'งานคลัง' },
+  { menuKey: 'ledger', to: '/ledger', label: 'ประวัติสต็อก', icon: History, group: 'งานคลัง' },
+  { menuKey: 'products', to: '/products', label: 'ข้อมูลสินค้า', icon: Package, group: 'ข้อมูลหลัก' },
+  { menuKey: 'warehouses', to: '/warehouses', label: 'คลัง & ชั้นวาง', icon: Building2, group: 'ข้อมูลหลัก' },
+  { menuKey: 'suppliers', to: '/suppliers', label: 'คู่ค้า', icon: Truck, group: 'ข้อมูลหลัก' },
+  { menuKey: 'clients', to: '/clients', label: 'ลูกค้า', icon: Store, group: 'ข้อมูลหลัก' },
+  { menuKey: 'users', to: '/users', label: 'ผู้ใช้งาน', icon: Users, adminOnly: true, group: 'ข้อมูลหลัก' },
 ];
 
 export const AppLayout: React.FC = () => {
-  const { user, logout, isAdmin } = useAuth();
+  const { user, logout, isAdmin, can } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
@@ -48,7 +53,9 @@ export const AppLayout: React.FC = () => {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const visibleItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
+  const visibleItems = NAV_ITEMS.filter((item) =>
+    item.adminOnly ? isAdmin : can(item.menuKey, 'read')
+  );
   const groups = Array.from(new Set(visibleItems.map((i) => i.group)));
 
   const currentPage =
@@ -65,15 +72,33 @@ export const AppLayout: React.FC = () => {
     return (
       <div className="flex flex-col h-full bg-[#f9f9f9] dark:bg-[#0d0d0d] border-r border-neutral-200/80 dark:border-white/[0.06] select-none">
         {/* Open WebUI Top Brand & Collapse Bar */}
-        <div className="flex items-center justify-between px-3 py-3">
-          {!isCollapsed && (
-            <div className="flex items-center gap-2.5 px-1.5">
-              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-neutral-900 text-white dark:bg-white dark:text-neutral-950 font-bold text-xs tracking-tight">
-                WH
+        <div
+          className={`flex ${
+            isCollapsed
+              ? 'flex-col items-center gap-2 px-2 py-3'
+              : 'items-center justify-between px-3 py-3'
+          }`}
+        >
+          {isCollapsed ? (
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-white p-0.5 ring-1 ring-neutral-200/80 dark:ring-white/15 shadow-2xs shrink-0">
+              <img
+                src="/logo-rmk69.png"
+                alt="WHRMK69"
+                className="h-full w-full object-contain"
+              />
+            </div>
+          ) : (
+            <div className="flex items-center gap-2.5 px-1">
+              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-white p-0.5 ring-1 ring-neutral-200/80 dark:ring-white/15 shadow-2xs shrink-0">
+                <img
+                  src="/logo-rmk69.png"
+                  alt="WHRMK69"
+                  className="h-full w-full object-contain"
+                />
               </div>
               <div className="leading-tight">
-                <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
-                  WHRMK
+                <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight">
+                  WHRMK69
                 </div>
                 <div className="text-[11px] text-neutral-500 dark:text-neutral-500">
                   Warehouse OS
@@ -95,37 +120,12 @@ export const AppLayout: React.FC = () => {
           </button>
         </div>
 
-        {/* Open WebUI "New Chat"-style Quick Stock Operation Pill */}
-        <div className="px-2.5 pb-2">
-          <button
-            type="button"
-            onClick={() => {
-              navigate('/operations');
-              if (isMobile) setMobileOpen(false);
-            }}
-            className={`w-full flex items-center ${
-              isCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-            } py-2.5 rounded-xl bg-white dark:bg-[#1a1a1a] hover:bg-neutral-200/60 dark:hover:bg-[#242424] border border-neutral-200/80 dark:border-white/[0.08] text-sm font-medium text-neutral-900 dark:text-neutral-100 transition-colors shadow-2xs`}
-            title="ทำรายการสต็อกใหม่"
-          >
-            <span className="flex items-center gap-2.5">
-              <Plus className="w-4 h-4 shrink-0" />
-              {!isCollapsed && <span>ทำรายการสต็อกใหม่</span>}
-            </span>
-            {!isCollapsed && (
-              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded-md bg-neutral-100 dark:bg-white/[0.07] text-neutral-500 dark:text-neutral-400">
-                IN/OUT
-              </span>
-            )}
-          </button>
-        </div>
-
         {/* Grouped Navigation Items */}
-        <nav className="flex-1 overflow-y-auto px-2.5 py-2 space-y-4">
+        <nav className="flex-1 overflow-y-auto px-2.5 py-2 space-y-3">
           {groups.map((group) => (
             <div key={group}>
               {!isCollapsed && (
-                <div className="px-2.5 pb-1.5 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+                <div className="px-2.5 pb-1 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
                   {group}
                 </div>
               )}
@@ -144,7 +144,7 @@ export const AppLayout: React.FC = () => {
                         className={({ isActive }) =>
                           `flex items-center ${
                             isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
-                          } py-2 rounded-xl text-sm transition-colors ${
+                          } py-1.5 rounded-xl text-[13px] transition-colors ${
                             isActive
                               ? 'bg-neutral-200/80 text-neutral-950 font-medium dark:bg-[#262626] dark:text-white'
                               : 'text-neutral-600 hover:bg-neutral-200/50 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-200'
@@ -161,26 +161,8 @@ export const AppLayout: React.FC = () => {
           ))}
         </nav>
 
-        {/* Open WebUI Bottom User Profile & Theme Dock */}
-        <div className="p-2.5 border-t border-neutral-200/80 dark:border-white/[0.06] space-y-1">
-          <button
-            type="button"
-            onClick={toggleTheme}
-            title={theme === 'dark' ? 'สลับเป็นโหมดสว่าง' : 'สลับเป็นโหมดมืด'}
-            className={`w-full flex items-center ${
-              isCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
-            } py-2 rounded-xl text-xs text-neutral-600 hover:bg-neutral-200/60 dark:text-neutral-400 dark:hover:bg-white/[0.06] transition-colors`}
-          >
-            {theme === 'dark' ? (
-              <Sun className="w-4 h-4 shrink-0 text-amber-400" />
-            ) : (
-              <Moon className="w-4 h-4 shrink-0 text-neutral-700" />
-            )}
-            {!isCollapsed && (
-              <span>{theme === 'dark' ? 'โหมดสว่าง (Light Theme)' : 'โหมดมืด (Open WebUI Dark)'}</span>
-            )}
-          </button>
-
+        {/* Minimal Bottom User Dock */}
+        <div className="p-2.5 border-t border-neutral-200/80 dark:border-white/[0.06]">
           <div
             className={`flex items-center ${
               isCollapsed ? 'justify-center p-1.5' : 'justify-between px-2.5 py-2'
@@ -233,7 +215,7 @@ export const AppLayout: React.FC = () => {
       {/* Desktop Collapsible Sidebar */}
       <aside
         className={`hidden md:block shrink-0 transition-all duration-200 ${
-          collapsed ? 'w-[68px]' : 'w-[260px]'
+          collapsed ? 'w-[64px]' : 'w-[228px]'
         }`}
       >
         {renderSidebarContent(false)}
@@ -246,7 +228,7 @@ export const AppLayout: React.FC = () => {
             className="fixed inset-0 bg-black/60"
             onClick={() => setMobileOpen(false)}
           />
-          <div className="relative z-10 w-[260px] h-full">
+          <div className="relative z-10 w-[228px] h-full">
             {renderSidebarContent(true)}
           </div>
         </div>
@@ -272,13 +254,25 @@ export const AppLayout: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => navigate('/products')}
+              onClick={() => navigate('/products', { state: { focusSearch: Date.now() } })}
               className="hidden sm:inline-flex items-center gap-2 rounded-full bg-neutral-100 dark:bg-[#212121] border border-neutral-200/80 dark:border-white/[0.08] px-3.5 py-1.5 text-xs text-neutral-500 dark:text-neutral-400 hover:border-neutral-300 dark:hover:border-white/20 transition-colors"
             >
-              <span>ค้นหา SKU / สแกนบาร์โค้ด</span>
+              <span>ค้นหา SKU / ชื่อย่อ / บาร์โค้ด</span>
               <kbd className="rounded bg-white dark:bg-white/10 px-1.5 py-0.5 font-mono text-[10px]">
                 SKU
               </kbd>
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={theme === 'dark' ? 'สลับเป็นโหมดสว่าง' : 'สลับเป็นโหมดมืด'}
+              className="rounded-xl p-2 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-white/[0.07] transition-colors"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-amber-400" />
+              ) : (
+                <Moon className="w-4 h-4" />
+              )}
             </button>
           </div>
         </header>

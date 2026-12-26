@@ -14,7 +14,7 @@ from app.core.config import (
     validate_security_config,
 )
 from app.core.database import engine, init_db
-from app.routers import auth_users, products, stock, suppliers, warehouses
+from app.routers import auth_users, clients, orders, product_config, products, stock, suppliers, warehouses
 from app.seed import seed_initial_data
 
 logger = logging.getLogger("whrmk.app")
@@ -76,9 +76,12 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 
 app.include_router(auth_users.router)
+app.include_router(clients.router)
+app.include_router(orders.router)
 app.include_router(warehouses.router)
 app.include_router(suppliers.router)
 app.include_router(products.router)
+app.include_router(product_config.router)
 app.include_router(stock.router)
 
 

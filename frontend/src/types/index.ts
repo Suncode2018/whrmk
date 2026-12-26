@@ -1,12 +1,52 @@
 export type UserRole = 'admin' | 'staff';
+export type ApprovalStatus = 'APPROVED' | 'PENDING' | 'REJECTED';
+
+export type MenuKey =
+  | 'dashboard'
+  | 'orders'
+  | 'operations'
+  | 'inventory'
+  | 'ledger'
+  | 'clients'
+  | 'products'
+  | 'product_config'
+  | 'warehouses'
+  | 'suppliers'
+  | 'users';
+
+export type PermissionAction = 'read' | 'create' | 'update';
+
+export interface MenuPermissionFlags {
+  read: boolean;
+  create: boolean;
+  update: boolean;
+}
+
+export interface MenuDefinition {
+  key: MenuKey;
+  label: string;
+  group: string;
+  supports_create: boolean;
+  supports_update: boolean;
+  admin_only: boolean;
+}
 
 export interface User {
   id: number;
   username: string;
+  email: string | null;
   full_name: string;
   role: UserRole;
+  approval_status: ApprovalStatus;
   is_active: boolean;
   created_at: string;
+  permissions: Partial<Record<MenuKey, MenuPermissionFlags>>;
+}
+
+export interface GoogleAuthConfig {
+  enabled: boolean;
+  client_id: string | null;
+  dev_test_enabled: boolean;
 }
 
 export interface TokenResponse {
@@ -40,6 +80,7 @@ export interface Location {
 export interface Supplier {
   id: number;
   code: string;
+  legacy_code: string | null;
   name: string;
   contact_name: string | null;
   phone: string | null;
@@ -55,15 +96,49 @@ export interface Category {
   product_count: number;
 }
 
+export type ItemType = 'RM' | 'PKG' | 'FG' | 'SEMI' | 'BULK';
+export type ProductStatus = 'ACTIVE' | 'DRAFT' | 'INACTIVE';
+
+export interface Client {
+  id: number;
+  code: string;
+  name: string;
+  contact_name: string | null;
+  phone: string | null;
+  channels: string | null;
+  note: string | null;
+  is_active: boolean;
+  product_count: number;
+  fg_units: number;
+  active_order_count: number;
+  created_at: string;
+}
+
 export interface Product {
   id: number;
   sku: string;
+  source_product_id: number | null;
+  alt_codes: string | null;
   barcode: string | null;
   name: string;
+  nickname: string | null;
+  thai_name: string | null;
   category_id: number | null;
   category_name: string | null;
   default_supplier_id: number | null;
   supplier_name: string | null;
+  client_id: number | null;
+  client_code: string | null;
+  client_name: string | null;
+  item_type: ItemType;
+  product_status: ProductStatus;
+  sales_channel: string | null;
+  pack_size_label: string | null;
+  units_per_box: number | null;
+  boxes_per_carton: number | null;
+  box_unit_name: string;
+  carton_unit_name: string;
+  image_url: string | null;
   unit: string;
   cost_price: number;
   selling_price: number;
@@ -72,6 +147,8 @@ export interface Product {
   is_active: boolean;
   total_stock: number;
   is_low_stock: boolean;
+  component_count: number;
+  linked_from_skus: string[];
 }
 
 export type ExpiryStatus = 'NORMAL' | 'NEAR_EXPIRY' | 'EXPIRED' | 'NO_EXPIRY';
@@ -82,7 +159,17 @@ export interface StockBalance {
   sku: string;
   barcode: string | null;
   product_name: string;
+  product_nickname: string | null;
+  product_thai_name: string | null;
   category_name: string | null;
+  client_id: number | null;
+  client_name: string | null;
+  item_type: ItemType;
+  units_per_box: number | null;
+  boxes_per_carton: number | null;
+  box_unit_name: string;
+  carton_unit_name: string;
+  image_url: string | null;
   unit: string;
   cost_price: number;
   min_stock_level: number;
@@ -112,6 +199,10 @@ export interface StockOperationItemInput {
   quantity?: number;
   counted_quantity?: number | null;
   unit_cost?: number | null;
+  input_qty?: number | null;
+  input_unit?: string | null;
+  units_per_input?: number | null;
+  calc_note?: string | null;
 }
 
 export interface StockTransactionCreate {
@@ -136,6 +227,10 @@ export interface StockTransactionItem {
   expiry_date: string | null;
   quantity: number;
   unit_cost: number;
+  input_qty?: number | null;
+  input_unit?: string | null;
+  units_per_input?: number | null;
+  calc_note?: string | null;
 }
 
 export interface StockTransaction {
@@ -166,6 +261,66 @@ export interface FefoSuggestionItem {
   suggested_qty: number;
 }
 
+export type OrderStage =
+  | 'BACKLOG'
+  | 'RM_WAIT'
+  | 'PM_WAIT'
+  | 'WEIGHING'
+  | 'MIXING'
+  | 'MICRO_QC'
+  | 'PACKING'
+  | 'READY_TO_SHIP'
+  | 'PARTIAL_SHIPPED'
+  | 'COMPLETED';
+
+export type OrderPriority = 'URGENT' | 'HIGH' | 'NORMAL';
+
+export interface ProductionMilestone {
+  id: number;
+  order_id: number;
+  title: string;
+  stage: OrderStage | null;
+  milestone_date: string | null;
+  qty: number | null;
+  note: string | null;
+  created_by: number;
+  created_by_name: string;
+  created_at: string;
+}
+
+export interface ProductionOrder {
+  id: number;
+  order_no: string;
+  client_id: number;
+  client_code: string;
+  client_name: string;
+  product_id: number;
+  product_sku: string;
+  product_name: string;
+  product_unit: string;
+  product_image_url: string | null;
+  units_per_box: number | null;
+  boxes_per_carton: number | null;
+  po_reference: string | null;
+  sales_channel: string | null;
+  target_qty: number;
+  delivered_qty: number;
+  remaining_qty: number;
+  stage: OrderStage;
+  priority: OrderPriority;
+  packaging_spec: string | null;
+  subcontractor: string | null;
+  rm_ready_date: string | null;
+  pm_ready_date: string | null;
+  due_date: string | null;
+  note: string | null;
+  created_by: number;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+  milestones: ProductionMilestone[];
+}
+
 export interface DashboardSummary {
   total_products: number;
   total_units_in_stock: number;
@@ -174,7 +329,33 @@ export interface DashboardSummary {
   near_expiry_count: number;
   expired_count: number;
   warehouse_count: number;
+  client_count: number;
+  active_orders_count: number;
+  urgent_backlog_count: number;
+  fg_units: number;
+  rm_units: number;
+  pkg_units: number;
   low_stock_items: Product[];
   near_expiry_items: StockBalance[];
   recent_transactions: StockTransaction[];
+  urgent_orders: ProductionOrder[];
+}
+
+export interface ProductComponent {
+  id: number;
+  fg_product_id: number;
+  component_product_id: number;
+  component_sku: string;
+  component_name: string;
+  component_nickname: string | null;
+  component_item_type: ItemType;
+  component_unit: string;
+  component_total_stock: number;
+  component_units_per_box: number | null;
+  component_box_unit_name: string;
+  component_boxes_per_carton: number | null;
+  component_carton_unit_name: string;
+  qty_per_fg: number;
+  note: string | null;
+  updated_at: string;
 }

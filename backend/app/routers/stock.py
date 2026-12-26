@@ -1,21 +1,25 @@
 from datetime import date
 from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import func
 from sqlmodel import Session, or_, select
 
 from app.core.database import get_session
+from app.core.permissions import require_any_read, require_permission
 from app.core.rate_limit import extract_client_ip
-from app.core.security import get_current_user
 from app.models.entities import (
     Category,
+    Client,
     Location,
     Product,
+    ProductionOrder,
     StockBalance,
     StockTransaction,
     User,
     Warehouse,
 )
-from app.routers.products import build_product_read
+from app.routers.orders import build_order_read, sort_orders
+from app.routers.products import build_products_read
 from app.schemas.api_schemas import (
     DashboardSummary,
     FefoSuggestionItem,
@@ -32,6 +36,11 @@ from app.services.stock_service import (
 router = APIRouter(tags=["Stock & Dashboard"])
 
 NEAR_EXPIRY_DAYS = 30
+MAX_SEARCH_TOKENS = 8
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _compute_expiry_info(expiry_date: Optional[date]) -> tuple[Optional[int], str]:
@@ -51,6 +60,8 @@ def _query_balances(
     warehouse_id: Optional[int] = None,
     location_id: Optional[int] = None,
     product_id: Optional[int] = None,
+    client_id: Optional[int] = None,
+    item_type: Optional[str] = None,
     expiry_filter: str = "ALL",
     hide_zero: bool = True,
 ) -> list[StockBalanceRead]:
@@ -69,20 +80,30 @@ def _query_balances(
         stmt = stmt.where(Location.id == location_id)
     if product_id is not None:
         stmt = stmt.where(Product.id == product_id)
+    if client_id is not None:
+        stmt = stmt.where(Product.client_id == client_id)
+    if item_type and item_type.strip().upper() != "ALL":
+        stmt = stmt.where(Product.item_type == item_type.strip().upper())
     if q and q.strip():
-        kw = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
-                Product.sku.ilike(kw),  # type: ignore[attr-defined]
-                Product.name.ilike(kw),  # type: ignore[attr-defined]
-                Product.barcode.ilike(kw),  # type: ignore[union-attr]
-                StockBalance.lot_number.ilike(kw),  # type: ignore[attr-defined]
-                Location.bin_code.ilike(kw),  # type: ignore[attr-defined]
+        tokens = [t.strip() for t in q.strip().split() if t.strip()][:MAX_SEARCH_TOKENS]
+        for tok in tokens:
+            kw = f"%{_escape_like(tok)}%"
+            stmt = stmt.where(
+                or_(
+                    Product.sku.ilike(kw, escape="\\"),  # type: ignore[attr-defined]
+                    Product.alt_codes.ilike(kw, escape="\\"),  # type: ignore[union-attr]
+                    Product.name.ilike(kw, escape="\\"),  # type: ignore[attr-defined]
+                    Product.barcode.ilike(kw, escape="\\"),  # type: ignore[union-attr]
+                    Product.nickname.ilike(kw, escape="\\"),  # type: ignore[union-attr]
+                    Product.thai_name.ilike(kw, escape="\\"),  # type: ignore[union-attr]
+                    StockBalance.lot_number.ilike(kw, escape="\\"),  # type: ignore[attr-defined]
+                    Location.bin_code.ilike(kw, escape="\\"),  # type: ignore[attr-defined]
+                )
             )
-        )
 
     rows = session.exec(stmt).all()
     cat_cache: dict[int, str] = {}
+    cli_cache: dict[int, str] = {}
     items: list[StockBalanceRead] = []
 
     for bal, prod, loc, wh in rows:
@@ -101,6 +122,13 @@ def _query_balances(
                 cat_cache[prod.category_id] = c.name if c else ""
             cat_name = cat_cache[prod.category_id] or None
 
+        client_name: Optional[str] = None
+        if prod.client_id:
+            if prod.client_id not in cli_cache:
+                cl = session.get(Client, prod.client_id)
+                cli_cache[prod.client_id] = cl.name if cl else ""
+            client_name = cli_cache[prod.client_id] or None
+
         items.append(
             StockBalanceRead(
                 id=bal.id,  # type: ignore[arg-type]
@@ -108,7 +136,17 @@ def _query_balances(
                 sku=prod.sku,
                 barcode=prod.barcode,
                 product_name=prod.name,
+                product_nickname=prod.nickname,
+                product_thai_name=prod.thai_name,
                 category_name=cat_name,
+                client_id=prod.client_id,
+                client_name=client_name,
+                item_type=prod.item_type or "FG",
+                units_per_box=prod.units_per_box,
+                boxes_per_carton=prod.boxes_per_carton,
+                box_unit_name=prod.box_unit_name or "กล่อง",
+                carton_unit_name=prod.carton_unit_name or "ลัง",
+                image_url=prod.image_url,
                 unit=prod.unit,
                 cost_price=prod.cost_price,
                 min_stock_level=prod.min_stock_level,
@@ -133,11 +171,13 @@ def _query_balances(
 @router.get("/api/stock/balances", response_model=list[StockBalanceRead])
 def list_stock_balances(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(get_current_user)],
-    q: Optional[str] = Query(default=None),
+    _user: Annotated[User, Depends(require_any_read("inventory", "operations", "products"))],
+    q: Optional[str] = Query(default=None, max_length=120),
     warehouse_id: Optional[int] = Query(default=None),
     location_id: Optional[int] = Query(default=None),
     product_id: Optional[int] = Query(default=None),
+    client_id: Optional[int] = Query(default=None),
+    item_type: Optional[str] = Query(default=None),
     expiry_filter: str = Query(default="ALL"),
     hide_zero: bool = Query(default=True),
 ) -> list[StockBalanceRead]:
@@ -147,6 +187,8 @@ def list_stock_balances(
         warehouse_id=warehouse_id,
         location_id=location_id,
         product_id=product_id,
+        client_id=client_id,
+        item_type=item_type,
         expiry_filter=expiry_filter.upper(),
         hide_zero=hide_zero,
     )
@@ -156,8 +198,8 @@ def list_stock_balances(
 def get_fefo_suggestions(
     product_id: int,
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(get_current_user)],
-    qty: int = Query(default=1, ge=1),
+    _user: Annotated[User, Depends(require_permission("operations", "read"))],
+    qty: float = Query(default=1.0, gt=0),
     warehouse_id: Optional[int] = Query(default=None),
 ) -> list[FefoSuggestionItem]:
     return suggest_fefo_picks(session, product_id, qty, warehouse_id)
@@ -168,7 +210,7 @@ def submit_stock_transaction(
     payload: StockTransactionCreate,
     request: Request,
     session: Annotated[Session, Depends(get_session)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_permission("operations", "create"))],
 ) -> StockTransactionRead:
     return create_stock_transaction(
         session, payload, current_user, client_ip=extract_client_ip(request)
@@ -178,7 +220,7 @@ def submit_stock_transaction(
 @router.get("/api/stock/transactions", response_model=list[StockTransactionRead])
 def list_stock_transactions(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(get_current_user)],
+    _user: Annotated[User, Depends(require_permission("ledger", "read"))],
     tx_type: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
@@ -204,7 +246,7 @@ def list_stock_transactions(
 def get_stock_transaction(
     tx_id: int,
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(get_current_user)],
+    _user: Annotated[User, Depends(require_permission("ledger", "read"))],
 ) -> StockTransactionRead:
     tx = session.get(StockTransaction, tx_id)
     if not tx:
@@ -215,16 +257,31 @@ def get_stock_transaction(
 @router.get("/api/dashboard/summary", response_model=DashboardSummary)
 def get_dashboard_summary(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(get_current_user)],
+    _user: Annotated[User, Depends(require_permission("dashboard", "read"))],
 ) -> DashboardSummary:
-    products = session.exec(
-        select(Product).where(Product.is_active == True).order_by(Product.sku)  # noqa: E712
-    ).all()
-    product_reads = [build_product_read(session, p) for p in products]
-    low_stock_items = [p for p in product_reads if p.is_low_stock]
+    total_products = int(
+        session.exec(
+            select(func.count(Product.id)).where(Product.is_active == True)  # noqa: E712
+        ).one()
+        or 0
+    )
+
+    low_stock_candidates = list(
+        session.exec(
+            select(Product)
+            .where(
+                Product.is_active == True,  # noqa: E712
+                Product.min_stock_level > 0,
+            )
+            .order_by(Product.sku)
+        ).all()
+    )
+    low_stock_items = [
+        p for p in build_products_read(session, low_stock_candidates) if p.is_low_stock
+    ]
 
     balances = _query_balances(session=session, hide_zero=True)
-    total_units = sum(b.quantity for b in balances)
+    total_units = round(sum(b.quantity for b in balances), 4)
     total_value = sum(b.quantity * b.cost_price for b in balances)
 
     near_expiry = [b for b in balances if b.expiry_status == "NEAR_EXPIRY"]
@@ -234,9 +291,32 @@ def get_dashboard_summary(
         key=lambda b: (b.days_until_expiry if b.days_until_expiry is not None else 9999),
     )
 
-    warehouses = session.exec(
-        select(Warehouse).where(Warehouse.is_active == True)  # noqa: E712
-    ).all()
+    warehouse_count = int(
+        session.exec(
+            select(func.count(Warehouse.id)).where(Warehouse.is_active == True)  # noqa: E712
+        ).one()
+        or 0
+    )
+    client_count = int(
+        session.exec(
+            select(func.count(Client.id)).where(Client.is_active == True)  # noqa: E712
+        ).one()
+        or 0
+    )
+
+    fg_units = round(sum(b.quantity for b in balances if b.item_type == "FG"), 4)
+    rm_units = round(sum(b.quantity for b in balances if b.item_type == "RM"), 4)
+    pkg_units = round(sum(b.quantity for b in balances if b.item_type == "PKG"), 4)
+
+    open_orders = sort_orders(
+        list(
+            session.exec(
+                select(ProductionOrder).where(ProductionOrder.stage != "COMPLETED")
+            ).all()
+        )
+    )
+    urgent_count = sum(1 for o in open_orders if o.priority == "URGENT")
+    urgent_orders = [build_order_read(session, o) for o in open_orders[:8]]
 
     recent_txs = session.exec(
         select(StockTransaction).order_by(StockTransaction.id.desc()).limit(8)
@@ -244,14 +324,21 @@ def get_dashboard_summary(
     formatted_recent = [format_transaction_read(session, tx) for tx in recent_txs]
 
     return DashboardSummary(
-        total_products=len(product_reads),
+        total_products=total_products,
         total_units_in_stock=total_units,
         total_inventory_value=round(total_value, 2),
         low_stock_count=len(low_stock_items),
         near_expiry_count=len(near_expiry),
         expired_count=len(expired),
-        warehouse_count=len(warehouses),
+        warehouse_count=warehouse_count,
+        client_count=client_count,
+        active_orders_count=len(open_orders),
+        urgent_backlog_count=urgent_count,
+        fg_units=fg_units,
+        rm_units=rm_units,
+        pkg_units=pkg_units,
         low_stock_items=low_stock_items,
         near_expiry_items=alert_lots,
         recent_transactions=formatted_recent,
+        urgent_orders=urgent_orders,
     )

@@ -27,9 +27,11 @@
 4. **Database Transaction & Error Handling:**
    - การบันทึกข้อมูลที่กระทบหลายแถว (เช่น หัวเอกสาร + รายการย่อย + ยอดคงเหลือ) ต้องใช้ `session.flush()` เพื่อเอา ID ระหว่างทาง และเรียก `session.commit()` เพียงครั้งเดียวเมื่อผ่านการตรวจสอบครบทุกแถวแล้วเท่านั้น
    - ข้อความ `detail` ใน `HTTPException` ควรเขียนเป็น **ภาษาไทยที่เข้าใจง่าย** พร้อมระบุรหัส `SKU` หรือลำดับแถวที่มีปัญหา เพื่อให้แสดงบน Banner ฝั่งหน้าบ้านได้ทันที
-5. **รองรับทั้ง SQLite และ PostgreSQL:**
+5. **รองรับทั้ง SQLite และ PostgreSQL และความปลอดภัยของ `.env`:**
    - ใช้ `SQLModel` (`select`, `or_`, `func.coalesce`, `func.sum`) แทนการเขียน SQL เฉพาะของ SQLite
    - ใช้ `datetime.now(timezone.utc)` สำหรับ Timestamp ทั้งหมด
+   - การโหลด `.env` ใน `app/core/config.py` ต้องระบุ `dotenv_path` ชี้เฉพาะ `backend/.env` เท่านั้น (ห้ามให้ `load_dotenv()` ไต่ขึ้นไปอ่านไฟล์นอกโปรเจค)
+   - การเพิ่มคอลัมน์ใหม่บนฐานข้อมูลเดิมให้ใส่ไว้ใน `app/core/database.py::_ensure_additive_migrations()` และสคริปต์นำเข้าข้อมูล (เช่น `app/scripts/import_catalog_2026.py`) ต้องทำงานแบบ Idempotent (รันซ้ำไม่สร้างข้อมูลซ้ำ)
 
 ---
 
@@ -47,6 +49,8 @@
    - เมื่อสร้างเอกสารสต็อก (`POST /api/stock/transactions`): ต้อง invalidate `['stock-balances']`, `['stock-balances-all']`, `['products']`, `['products-active']`, `['dashboard-summary']`, `['transactions']`
    - เมื่อเพิ่ม/แก้สินค้า: ต้อง invalidate `['products']`, `['products-active']`, `['categories']`, `['dashboard-summary']`
    - เมื่อเพิ่ม/แก้คลังหรือชั้นวาง: ต้อง invalidate `['warehouses']`, `['locations']`, `['locations-active']`
+   - เมื่อเพิ่ม/แก้แบรนด์ลูกค้า (`clients`): ต้อง invalidate `['clients']`, `['clients-list']`, `['dashboard-summary']`
+   - เมื่อเพิ่ม/แก้/ลบใบงานผลิต (`orders`) หรือเพิ่ม Milestone: ต้อง invalidate `['orders']`, `['clients']`, `['dashboard-summary']`
 
 ### มาตรฐานคอมโพเนนต์และ UX คลังสินค้า
 - ใช้คลาส CSS มาตรฐานจาก `src/index.css`: `.owui-card`, `.owui-pill-input`, `.owui-input`, `.owui-btn-primary`, `.owui-btn-secondary`, `.owui-btn-ghost`, `.owui-table-th`, `.owui-table-td`

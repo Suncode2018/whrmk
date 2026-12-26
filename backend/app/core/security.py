@@ -87,7 +87,12 @@ def get_current_user(
         raise credentials_error from exc
 
     user = session.exec(select(User).where(User.username == username)).first()
-    if not user or not user.is_active or user.token_version != token_ver:
+    if (
+        not user
+        or not user.is_active
+        or user.approval_status != "APPROVED"
+        or user.token_version != token_ver
+    ):
         raise credentials_error
     return user
 

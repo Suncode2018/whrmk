@@ -52,6 +52,8 @@
    ตั้งค่า `client_max_body_size 2m;` ใน Nginx เพื่อป้องกันการยิง JSON ขนาดใหญ่ทำให้เซิร์ฟเวอร์หน่วยความจำเต็ม
 3. **ป้องกัน SQL Injection 100%:**
    ใช้ Parameterized ORM ของ `SQLModel` / `SQLAlchemy` เท่านั้น ห้ามนำข้อความค้นหา `q` หรือ `barcode` ไปต่อ String (`f"SELECT ... {q}"`) เด็ดขาด
+4. **จำกัดแหล่งโหลด `.env`:**
+   ใน `backend/app/core/config.py` ต้องระบุ `load_dotenv(dotenv_path=Path(__file__).resolve().parents[2] / ".env")` เพื่อป้องกันการโหลดไฟล์ `.env` จากโฟลเดอร์นอกโปรเจคโดยไม่ตั้งใจ
 
 ---
 
@@ -71,9 +73,11 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 ### Security Audit Logging
 สำหรับระบบคลังสินค้าออนไลน์ ต้องมีบันทึกเหตุการณ์สำคัญ (`Security / Audit Log`) ที่ระบุ **ใคร (`user_id`/`username`), ทำอะไร (`action`), จาก IP ใด (`client_ip`), เมื่อใด (`timestamp UTC`)**:
-- การเข้าสู่ระบบสำเร็จ และความพยายามเข้าสู่ระบบที่ล้มเหลว
-- การสร้าง แก้ไขบทบาท (`admin` <-> `staff`) รีเซ็ตรหัสผ่าน หรือระงับบัญชีผู้ใช้
-- การปรับปรุงยอดสต็อก (`ADJUSTMENT`) และการแก้ไขราคาต้นทุนสินค้า
+- การเข้าสู่ระบบสำเร็จ, ล้มเหลว, และ Rate Limit (`LOGIN_SUCCESS`, `LOGIN_FAILED`, `LOGIN_RATE_LIMITED`, `LOGIN_INACTIVE_USER`)
+- การเข้าสู่ระบบด้วย Google (`LOGIN_GOOGLE_SUCCESS`, `LOGIN_GOOGLE_DEV_TEST`, `LOGIN_GOOGLE_DENIED`, `LOGIN_GOOGLE_INVALID_TOKEN`)
+- การสร้าง แก้ไขบทบาท (`admin` <-> `staff`) รีเซ็ตรหัสผ่าน เปลี่ยนอีเมล Google หรือระงับบัญชีผู้ใช้ (`USER_CREATED`, `USER_UPDATED`)
+- การปรับปรุงยอดสต็อก (`STOCK_ADJUSTMENT`) และการแก้ไขราคาต้นทุนสินค้า (`PRODUCT_COST_UPDATED`)
+- การจัดการใบงานผลิต/ค้างส่ง (`ORDER_CREATED`, `ORDER_UPDATED`, `ORDER_MILESTONE_ADDED`, `ORDER_DELETED`)
 
 ---
 

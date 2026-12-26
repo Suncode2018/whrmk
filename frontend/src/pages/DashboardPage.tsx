@@ -8,13 +8,16 @@ import {
   ArrowUpRight,
   Boxes,
   CalendarClock,
+  ClipboardList,
   Package,
   SlidersHorizontal,
   Wallet,
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import type { DashboardSummary, TransactionType } from '../types';
 import { formatCurrency, formatDate, formatDateTime, formatNumber } from '../utils/format';
+import { STAGE_META } from './OrdersPage';
 
 const TX_BADGE: Record<TransactionType, { label: string; cls: string }> = {
   INBOUND: {
@@ -37,6 +40,8 @@ const TX_BADGE: Record<TransactionType, { label: string; cls: string }> = {
 
 export const DashboardPage: React.FC = () => {
   const navigate = useNavigate();
+  const { can } = useAuth();
+  const canOperate = can('operations', 'create');
   const { data, isLoading, error } = useQuery<DashboardSummary>({
     queryKey: ['dashboard-summary'],
     queryFn: () => apiFetch<DashboardSummary>('/api/dashboard/summary'),
@@ -72,6 +77,7 @@ export const DashboardPage: React.FC = () => {
             ตรวจสอบยอดคงเหลือ มูลค่าสต็อก สินค้าใกล้หมด และวันหมดอายุแบบเรียลไทม์
           </p>
         </div>
+        {canOperate && (
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
@@ -98,6 +104,7 @@ export const DashboardPage: React.FC = () => {
             <span>โอนย้ายชั้นวาง</span>
           </button>
         </div>
+        )}
       </div>
 
       {/* 4 Minimal Monochrome + Accent KPI Cards */}
@@ -180,6 +187,131 @@ export const DashboardPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* OEM FG / RM / PKG & Urgent Backlog Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div
+          onClick={() => navigate('/inventory?item_type=FG')}
+          className="owui-card p-4 cursor-pointer hover:border-emerald-500/40 transition-colors"
+        >
+          <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+            สต็อก FG (สินค้าสำเร็จรูป)
+          </div>
+          <div className="mt-1 text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+            {formatNumber(data.fg_units)}
+          </div>
+        </div>
+        <div
+          onClick={() => navigate('/inventory?item_type=RM')}
+          className="owui-card p-4 cursor-pointer hover:border-sky-500/40 transition-colors"
+        >
+          <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+            สต็อก RM (สารตั้งต้น / เนื้อครีม)
+          </div>
+          <div className="mt-1 text-xl font-semibold tabular-nums text-sky-600 dark:text-sky-400">
+            {formatNumber(data.rm_units)}
+          </div>
+        </div>
+        <div
+          onClick={() => navigate('/inventory?item_type=PKG')}
+          className="owui-card p-4 cursor-pointer hover:border-amber-500/40 transition-colors"
+        >
+          <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+            สต็อก PKG (บรรจุภัณฑ์)
+          </div>
+          <div className="mt-1 text-xl font-semibold tabular-nums text-amber-600 dark:text-amber-400">
+            {formatNumber(data.pkg_units)}
+          </div>
+        </div>
+        <div
+          onClick={() => navigate('/orders?priority=URGENT')}
+          className="owui-card p-4 cursor-pointer hover:border-red-500/40 transition-colors"
+        >
+          <div className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+            งานค้างส่งด่วน / กำลังผลิต
+          </div>
+          <div className="mt-1 text-xl font-semibold tabular-nums text-red-600 dark:text-red-400">
+            {formatNumber(data.urgent_backlog_count)}{' '}
+            <span className="text-xs font-normal text-neutral-500">
+              / {formatNumber(data.active_orders_count)} งาน • {data.client_count} แบรนด์
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Urgent Backlog Orders Panel */}
+      {data.urgent_orders.length > 0 && (
+        <div className="owui-card overflow-hidden">
+          <div className="flex items-center justify-between px-5 py-4 border-b border-neutral-200/80 dark:border-white/[0.07]">
+            <div className="flex items-center gap-2">
+              <ClipboardList className="w-4 h-4 text-red-500" />
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                งานค้างส่งเร่งด่วน & แผนผลิตล่าสุด
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/orders')}
+              className="text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-white"
+            >
+              ดูบอร์ดงานทั้งหมด →
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr>
+                  <th className="owui-table-th">ใบงาน / สินค้า</th>
+                  <th className="owui-table-th">แบรนด์</th>
+                  <th className="owui-table-th">สถานะ</th>
+                  <th className="owui-table-th text-right">จำนวนค้างส่ง</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.urgent_orders.slice(0, 6).map((o) => (
+                  <tr
+                    key={o.id}
+                    onClick={() => navigate(`/orders?client_id=${o.client_id}`)}
+                    className="cursor-pointer hover:bg-neutral-50 dark:hover:bg-white/[0.03]"
+                  >
+                    <td className="owui-table-td">
+                      <div className="flex items-center gap-2.5">
+                        {o.product_image_url && (
+                          <img
+                            src={o.product_image_url}
+                            alt={o.product_name}
+                            className="w-8 h-8 rounded-lg object-cover shrink-0 bg-neutral-100"
+                          />
+                        )}
+                        <div>
+                          <div className="font-medium text-neutral-900 dark:text-neutral-100">
+                            {o.product_name}
+                          </div>
+                          <div className="font-mono text-[11px] text-neutral-500">
+                            {o.order_no}
+                            {o.packaging_spec ? ` • ${o.packaging_spec}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="owui-table-td text-xs">{o.client_name}</td>
+                    <td className="owui-table-td">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${STAGE_META[o.stage].cls}`}
+                      >
+                        {STAGE_META[o.stage].label}
+                      </span>
+                    </td>
+                    <td className="owui-table-td text-right tabular-nums text-xs font-semibold">
+                      {formatNumber(o.remaining_qty)} {o.product_unit}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Alert Tables: Low Stock & Expiry */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

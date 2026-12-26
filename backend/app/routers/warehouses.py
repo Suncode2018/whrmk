@@ -4,7 +4,7 @@ from sqlalchemy import func
 from sqlmodel import Session, select
 
 from app.core.database import get_session
-from app.core.security import get_current_user, require_admin
+from app.core.permissions import require_any_read, require_permission
 from app.models.entities import Location, StockBalance, User, Warehouse
 from app.schemas.api_schemas import (
     LocationCreate,
@@ -21,7 +21,7 @@ router = APIRouter(tags=["Warehouses & Locations"])
 @router.get("/api/warehouses", response_model=list[WarehouseRead])
 def list_warehouses(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(get_current_user)],
+    _user: Annotated[User, Depends(require_any_read("warehouses", "operations", "inventory", "products"))],
     active_only: bool = Query(default=False),
 ) -> list[WarehouseRead]:
     stmt = select(Warehouse).order_by(Warehouse.id)
@@ -29,35 +29,45 @@ def list_warehouses(
         stmt = stmt.where(Warehouse.is_active == True)  # noqa: E712
     warehouses = session.exec(stmt).all()
 
-    result: list[WarehouseRead] = []
-    for wh in warehouses:
-        loc_count = session.exec(
-            select(func.count(Location.id)).where(Location.warehouse_id == wh.id)
-        ).one()
-        total_units = session.exec(
-            select(func.coalesce(func.sum(StockBalance.quantity), 0))
-            .join(Location, StockBalance.location_id == Location.id)
-            .where(Location.warehouse_id == wh.id)
-        ).one()
-        result.append(
-            WarehouseRead(
-                id=wh.id,  # type: ignore[arg-type]
-                code=wh.code,
-                name=wh.name,
-                address=wh.address,
-                is_active=wh.is_active,
-                location_count=int(loc_count or 0),
-                total_units=int(total_units or 0),
+    loc_cnt_map = {
+        int(wh_id): int(cnt or 0)
+        for wh_id, cnt in session.exec(
+            select(Location.warehouse_id, func.count(Location.id)).group_by(
+                Location.warehouse_id
             )
+        ).all()
+    }
+    unit_sum_map = {
+        int(wh_id): round(float(total or 0.0), 4)
+        for wh_id, total in session.exec(
+            select(
+                Location.warehouse_id,
+                func.coalesce(func.sum(StockBalance.quantity), 0),
+            )
+            .join(StockBalance, StockBalance.location_id == Location.id)
+            .group_by(Location.warehouse_id)
+        ).all()
+    }
+
+    return [
+        WarehouseRead(
+            id=wh.id,  # type: ignore[arg-type]
+            code=wh.code,
+            name=wh.name,
+            address=wh.address,
+            is_active=wh.is_active,
+            location_count=loc_cnt_map.get(wh.id, 0) if wh.id is not None else 0,
+            total_units=unit_sum_map.get(wh.id, 0) if wh.id is not None else 0,
         )
-    return result
+        for wh in warehouses
+    ]
 
 
 @router.post("/api/warehouses", response_model=WarehouseRead, status_code=201)
 def create_warehouse(
     payload: WarehouseCreate,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    _admin: Annotated[User, Depends(require_permission("warehouses", "create"))],
 ) -> WarehouseRead:
     code = payload.code.strip().upper()
     if session.exec(select(Warehouse).where(Warehouse.code == code)).first():
@@ -87,7 +97,7 @@ def update_warehouse(
     warehouse_id: int,
     payload: WarehouseUpdate,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    _admin: Annotated[User, Depends(require_permission("warehouses", "update"))],
 ) -> WarehouseRead:
     wh = session.get(Warehouse, warehouse_id)
     if not wh:
@@ -130,14 +140,26 @@ def update_warehouse(
         address=wh.address,
         is_active=wh.is_active,
         location_count=int(loc_count or 0),
-        total_units=int(total_units or 0),
+        total_units=round(float(total_units or 0.0), 4),
     )
+
+
+_ZONE_SORT_RANK = {
+    "RCV": 1,
+    "OUT": 2,
+    "DAMAGE": 3,
+    "ISSUE-HOLD": 4,
+}
+
+
+def _zone_sort_rank(zone: str) -> int:
+    return _ZONE_SORT_RANK.get((zone or "").strip().upper(), 0)
 
 
 @router.get("/api/locations", response_model=list[LocationRead])
 def list_locations(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(get_current_user)],
+    _user: Annotated[User, Depends(require_any_read("warehouses", "operations", "inventory", "products"))],
     warehouse_id: Optional[int] = Query(default=None),
     active_only: bool = Query(default=False),
 ) -> list[LocationRead]:
@@ -154,35 +176,40 @@ def list_locations(
             Warehouse.is_active == True,  # noqa: E712
         )
 
-    rows = session.exec(stmt).all()
-    result: list[LocationRead] = []
-    for loc, wh in rows:
-        units = session.exec(
-            select(func.coalesce(func.sum(StockBalance.quantity), 0)).where(
-                StockBalance.location_id == loc.id
-            )
-        ).one()
-        result.append(
-            LocationRead(
-                id=loc.id,  # type: ignore[arg-type]
-                warehouse_id=loc.warehouse_id,
-                warehouse_code=wh.code,
-                warehouse_name=wh.name,
-                zone=loc.zone,
-                bin_code=loc.bin_code,
-                description=loc.description,
-                is_active=loc.is_active,
-                total_units=int(units or 0),
-            )
+    rows = sorted(
+        session.exec(stmt).all(),
+        key=lambda rw: (rw[1].code, _zone_sort_rank(rw[0].zone), rw[0].bin_code),
+    )
+    unit_map = {
+        int(loc_id): round(float(total or 0.0), 4)
+        for loc_id, total in session.exec(
+            select(
+                StockBalance.location_id,
+                func.coalesce(func.sum(StockBalance.quantity), 0),
+            ).group_by(StockBalance.location_id)
+        ).all()
+    }
+    return [
+        LocationRead(
+            id=loc.id,  # type: ignore[arg-type]
+            warehouse_id=loc.warehouse_id,
+            warehouse_code=wh.code,
+            warehouse_name=wh.name,
+            zone=loc.zone,
+            bin_code=loc.bin_code,
+            description=loc.description,
+            is_active=loc.is_active,
+            total_units=unit_map.get(loc.id, 0) if loc.id is not None else 0,
         )
-    return result
+        for loc, wh in rows
+    ]
 
 
 @router.post("/api/locations", response_model=LocationRead, status_code=201)
 def create_location(
     payload: LocationCreate,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    _admin: Annotated[User, Depends(require_permission("warehouses", "create"))],
 ) -> LocationRead:
     wh = session.get(Warehouse, payload.warehouse_id)
     if not wh:
@@ -229,7 +256,7 @@ def update_location(
     location_id: int,
     payload: LocationUpdate,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    _admin: Annotated[User, Depends(require_permission("warehouses", "update"))],
 ) -> LocationRead:
     loc = session.get(Location, location_id)
     if not loc:
@@ -274,5 +301,5 @@ def update_location(
         bin_code=loc.bin_code,
         description=loc.description,
         is_active=loc.is_active,
-        total_units=int(units or 0),
+        total_units=round(float(units or 0.0), 4),
     )

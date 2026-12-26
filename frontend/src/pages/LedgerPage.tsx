@@ -316,7 +316,14 @@ export const LedgerPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="owui-table-td text-right tabular-nums font-semibold text-xs">
-                        {formatNumber(it.quantity)} {it.unit}
+                        <div>
+                          {formatNumber(it.quantity)} {it.unit}
+                        </div>
+                        {it.calc_note && (
+                          <div className="text-[11px] font-normal text-sky-600 dark:text-sky-400 mt-0.5">
+                            {it.calc_note}
+                          </div>
+                        )}
                       </td>
                       <td className="owui-table-td text-right tabular-nums text-xs">
                         {formatCurrency(it.unit_cost)}

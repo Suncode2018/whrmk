@@ -7,7 +7,41 @@ export function formatCurrency(value: number): string {
 }
 
 export function formatNumber(value: number): string {
-  return new Intl.NumberFormat('th-TH').format(value);
+  return new Intl.NumberFormat('th-TH', { maximumFractionDigits: 2 }).format(value);
+}
+
+export function formatPackBreakdown(
+  qty: number,
+  baseUnit: string,
+  unitsPerBox: number | null | undefined,
+  boxUnitName = 'กล่อง',
+  boxesPerCarton: number | null | undefined = null,
+  cartonUnitName = 'ลัง'
+): string | null {
+  if (!unitsPerBox || unitsPerBox <= 0 || qty <= 0) return null;
+  const boxLabel = (boxUnitName || 'กล่อง').trim() || 'กล่อง';
+  const cartonLabel = (cartonUnitName || 'ลัง').trim() || 'ลัง';
+  const round4 = (n: number) => Math.round(n * 10000) / 10000;
+
+  const totalBoxes = Math.floor((qty + 1e-9) / unitsPerBox);
+  const remBase = round4(qty - totalBoxes * unitsPerBox);
+
+  if (boxesPerCarton && boxesPerCarton > 0) {
+    const cartons = Math.floor(totalBoxes / boxesPerCarton);
+    const remBoxes = totalBoxes - cartons * boxesPerCarton;
+    const parts: string[] = [];
+    if (cartons > 0) parts.push(`${formatNumber(cartons)} ${cartonLabel}`);
+    if (remBoxes > 0) parts.push(`${formatNumber(remBoxes)} ${boxLabel}`);
+    if (parts.length === 0) return null;
+    if (remBase > 0) return `${parts.join(' ')} + ${formatNumber(remBase)} ${baseUnit}`;
+    return parts.join(' ');
+  }
+
+  if (totalBoxes === 0) return null;
+  if (remBase > 0) {
+    return `${formatNumber(totalBoxes)} ${boxLabel} + ${formatNumber(remBase)} ${baseUnit}`;
+  }
+  return `${formatNumber(totalBoxes)} ${boxLabel}`;
 }
 
 export function formatDateTime(iso: string): string {

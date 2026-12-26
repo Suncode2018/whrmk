@@ -13,12 +13,31 @@ class User(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     username: str = Field(index=True, unique=True, max_length=64)
+    email: Optional[str] = Field(default=None, index=True, unique=True, max_length=150)
+    google_sub: Optional[str] = Field(default=None, index=True, unique=True, max_length=128)
     password_hash: str
     full_name: str = Field(max_length=120)
     role: str = Field(default="staff", max_length=20)  # "admin" | "staff"
+    approval_status: str = Field(
+        default="APPROVED", max_length=20, index=True
+    )  # "APPROVED" | "PENDING" | "REJECTED"
     is_active: bool = Field(default=True)
     token_version: int = Field(default=1)
     created_at: datetime = Field(default_factory=utc_now)
+
+
+class UserMenuPermission(SQLModel, table=True):
+    __tablename__ = "user_menu_permissions"
+    __table_args__ = (
+        UniqueConstraint("user_id", "menu_key", name="uq_user_menu"),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    menu_key: str = Field(max_length=32, index=True)
+    can_read: bool = Field(default=False)
+    can_create: bool = Field(default=False)
+    can_update: bool = Field(default=False)
 
 
 class Warehouse(SQLModel, table=True):
@@ -51,6 +70,7 @@ class Supplier(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     code: str = Field(index=True, unique=True, max_length=32)
+    legacy_code: Optional[str] = Field(default=None, index=True, max_length=64)
     name: str = Field(max_length=150)
     contact_name: Optional[str] = Field(default=None, max_length=120)
     phone: Optional[str] = Field(default=None, max_length=50)
@@ -67,17 +87,47 @@ class Category(SQLModel, table=True):
     description: Optional[str] = Field(default=None, max_length=255)
 
 
+class Client(SQLModel, table=True):
+    __tablename__ = "clients"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    code: str = Field(index=True, unique=True, max_length=32)
+    name: str = Field(index=True, max_length=150)
+    contact_name: Optional[str] = Field(default=None, max_length=120)
+    phone: Optional[str] = Field(default=None, max_length=50)
+    channels: Optional[str] = Field(default=None, max_length=120)
+    note: Optional[str] = Field(default=None, max_length=500)
+    is_active: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class Product(SQLModel, table=True):
     __tablename__ = "products"
 
     id: Optional[int] = Field(default=None, primary_key=True)
     sku: str = Field(index=True, unique=True, max_length=64)
+    source_product_id: Optional[int] = Field(default=None, index=True)
+    alt_codes: Optional[str] = Field(default=None, index=True, max_length=255)
     barcode: Optional[str] = Field(default=None, index=True, unique=True, max_length=100)
     name: str = Field(index=True, max_length=200)
+    nickname: Optional[str] = Field(default=None, index=True, max_length=150)
+    thai_name: Optional[str] = Field(default=None, index=True, max_length=200)
     category_id: Optional[int] = Field(default=None, foreign_key="categories.id", index=True)
     default_supplier_id: Optional[int] = Field(
         default=None, foreign_key="suppliers.id", index=True
     )
+    client_id: Optional[int] = Field(default=None, foreign_key="clients.id", index=True)
+    item_type: str = Field(default="FG", index=True, max_length=10)  # RM | PKG | FG | SEMI | BULK
+    product_status: str = Field(
+        default="ACTIVE", index=True, max_length=20
+    )  # ACTIVE | DRAFT | INACTIVE
+    sales_channel: Optional[str] = Field(default=None, max_length=80)
+    pack_size_label: Optional[str] = Field(default=None, max_length=64)
+    units_per_box: Optional[int] = Field(default=None)
+    boxes_per_carton: Optional[int] = Field(default=None)
+    box_unit_name: str = Field(default="กล่อง", max_length=32)
+    carton_unit_name: str = Field(default="ลัง", max_length=32)
+    image_url: Optional[str] = Field(default=None, max_length=255)
     unit: str = Field(default="ชิ้น", max_length=32)
     cost_price: float = Field(default=0.0)
     selling_price: float = Field(default=0.0)
@@ -98,7 +148,7 @@ class StockBalance(SQLModel, table=True):
     location_id: int = Field(foreign_key="locations.id", index=True)
     lot_number: str = Field(default="-", index=True, max_length=80)
     expiry_date: Optional[date] = Field(default=None, index=True)
-    quantity: int = Field(default=0)
+    quantity: float = Field(default=0.0)
     updated_at: datetime = Field(default_factory=utc_now)
 
 
@@ -125,5 +175,75 @@ class StockTransactionItem(SQLModel, table=True):
     to_location_id: Optional[int] = Field(default=None, foreign_key="locations.id")
     lot_number: str = Field(default="-", max_length=80)
     expiry_date: Optional[date] = Field(default=None)
-    quantity: int = Field(default=0)
+    quantity: float = Field(default=0.0)
     unit_cost: float = Field(default=0.0)
+    input_qty: Optional[float] = Field(default=None)
+    input_unit: Optional[str] = Field(default=None, max_length=32)
+    units_per_input: Optional[float] = Field(default=None)
+    calc_note: Optional[str] = Field(default=None, max_length=200)
+
+
+class ProductionOrder(SQLModel, table=True):
+    __tablename__ = "production_orders"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    order_no: str = Field(index=True, unique=True, max_length=40)
+    client_id: int = Field(foreign_key="clients.id", index=True)
+    product_id: int = Field(foreign_key="products.id", index=True)
+    po_reference: Optional[str] = Field(default=None, max_length=80)
+    sales_channel: Optional[str] = Field(default=None, max_length=80)
+    target_qty: int = Field(default=0)
+    delivered_qty: int = Field(default=0)
+    stage: str = Field(
+        default="BACKLOG", index=True, max_length=30
+    )  # BACKLOG | RM_WAIT | PM_WAIT | WEIGHING | MIXING | MICRO_QC | PACKING | READY_TO_SHIP | PARTIAL_SHIPPED | COMPLETED
+    priority: str = Field(
+        default="NORMAL", index=True, max_length=20
+    )  # URGENT | HIGH | NORMAL
+    packaging_spec: Optional[str] = Field(default=None, max_length=200)
+    subcontractor: Optional[str] = Field(default=None, max_length=120)
+    rm_ready_date: Optional[date] = Field(default=None)
+    pm_ready_date: Optional[date] = Field(default=None)
+    due_date: Optional[date] = Field(default=None)
+    note: Optional[str] = Field(default=None, max_length=500)
+    created_by: int = Field(foreign_key="users.id", index=True)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class ProductionMilestone(SQLModel, table=True):
+    __tablename__ = "production_milestones"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    order_id: int = Field(foreign_key="production_orders.id", index=True)
+    title: str = Field(max_length=150)
+    stage: Optional[str] = Field(default=None, max_length=30)
+    milestone_date: Optional[date] = Field(default=None)
+    qty: Optional[int] = Field(default=None)
+    note: Optional[str] = Field(default=None, max_length=300)
+    created_by: int = Field(foreign_key="users.id", index=True)
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ProductComponent(SQLModel, table=True):
+    __tablename__ = "product_components"
+    __table_args__ = (
+        UniqueConstraint(
+            "fg_product_id",
+            "component_product_id",
+            name="uq_product_component",
+        ),
+        CheckConstraint(
+            "fg_product_id <> component_product_id",
+            name="ck_product_component_not_self",
+        ),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    fg_product_id: int = Field(foreign_key="products.id", index=True)
+    component_product_id: int = Field(foreign_key="products.id", index=True)
+    qty_per_fg: float = Field(default=1.0)
+    note: Optional[str] = Field(default=None, max_length=200)
+    created_by: Optional[int] = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)

@@ -23,6 +23,8 @@ Pop-Location
 2. `POST /api/auth/login` ล็อกอินสำเร็จและได้ JWT Token
 3. ค้นหาบาร์โค้ด (`GET /api/products/lookup/{code}`) และดึงคำแนะนำ `GET /api/stock/fefo-suggest` เรียงวันหมดอายุถูกต้อง
 4. บัญชี `staff` ยิง `ADJUSTMENT` แล้วต้องถูกบล็อกด้วย `HTTP 403 Forbidden`
+5. ทดสอบ `/api/clients` และ `/api/orders` (รวม filters `client_id`, `item_type`, `product_status`): `staff` สร้าง/ลบใบงาน หรือแก้ `target_qty` ต้องถูกบล็อกด้วย `HTTP 403` แต่สามารถอัปเดต `stage`/`delivered_qty` และเพิ่ม Milestone ได้
+6. ทดสอบ Google Auth: `GET /api/auth/google/config` คืน `dev_test_enabled=true` ในโหมด dev, `POST /api/auth/google/dev-test` บล็อกอีเมลที่ไม่อยู่ใน `users` ด้วย `HTTP 403` และเมื่อ `APP_ENV=production` ต้องคืน `HTTP 404`
 
 ### Gate 3: ตรวจสอบ TypeScript Typecheck & Production Build ฝั่ง Frontend
 ห้ามส่งมอบงานหาก TypeScript หรือ Vite Build ยังมี Error:
@@ -46,6 +48,7 @@ PROJECT_NAME="WHRMK Warehouse Management API"
 DATABASE_URL="postgresql+psycopg://whrmk_user:STRONG_PASSWORD@db-host:5432/whrmk_prod"
 SECRET_KEY="<สุ่มคีย์ความยาวอย่างน้อย 64 ตัวอักษร ห้ามใช้ค่า Default เด็ดขาด>"
 ACCESS_TOKEN_EXPIRE_MINUTES=480
+GOOGLE_CLIENT_ID="" # (Optional) Google OAuth 2.0 Web Client ID สำหรับ Sign in with Google
 CORS_ORIGINS="https://wms.yourcompany.com"
 ```
 

@@ -40,10 +40,11 @@ Skill นี้เป็นคู่มือบังคับด้านค�
 3. **ห้ามปล่อยข้อมูลบัญชีทดสอบและหน้า Swagger เปิดสาธารณะบน Production:**
    เมื่อ `APP_ENV=production`:
    - ต้องปิด `/docs`, `/redoc`, และ `/openapi.json` ของ FastAPI ไม่ให้บอทสแกนโครงสร้าง API
-   - ห้ามรัน Seed รหัสผ่าน `admin123` / `staff123` และต้องซ่อนปุ่มกดเลือกบัญชีทดสอบในหน้า `LoginPage.tsx`
+   - ห้ามรัน Seed รหัสผ่าน `admin123` / `staff123` และต้องซ่อนปุ่มกดเลือกบัญชีทดสอบและแผง **Google Login (DEV TEST)** ในหน้า `LoginPage.tsx` (`!import.meta.env.PROD`)
+   - Endpoint `POST /api/auth/google/dev-test` ต้องคืน `HTTP 404 Not Found` ทันที และ `GET /api/auth/google/config` ต้องคืน `dev_test_enabled=false`
    - แอปต้องปฏิเสธการสตาร์ท (`RuntimeError`) ทันทีหาก `SECRET_KEY` ยังเป็นค่า Default
 4. **ป้องกันการสุ่มรหัสผ่าน (Brute-Force Defense):**
-   Endpoint `/api/auth/login` และ `/api/auth/token` ต้องมี Rate Limit (เช่น ไม่เกิน 5 ครั้งต่อ 15 นาทีต่อ IP/Username) และไม่เปิดเผยว่า "ไม่พบชื่อผู้ใช้" หรือ "รหัสผ่านผิด" แยกกัน (ใช้ข้อความรวมข้อความเดียวเสมอ)
+   Endpoint `/api/auth/login`, `/api/auth/token`, `/api/auth/google` และ `/api/auth/google/dev-test` ต้องมี Rate Limit (เช่น ไม่เกิน 5 ครั้งต่อ 1 นาทีต่อ IP / ล็อก 15 นาทีเมื่อผิดเกินกำหนด) และไม่เปิดเผยว่า "ไม่พบชื่อผู้ใช้" หรือ "รหัสผ่านผิด" แยกกัน (ใช้ข้อความรวมข้อความเดียวเสมอ)
 5. **เพิกถอนสิทธิ์ได้ทันที (Immediate Session Revocation):**
    ทุกครั้งที่ตรวจ JWT ใน `get_current_user` ต้องเช็ก `user.is_active == True` (และ `token_version` หากมีการเปลี่ยนรหัสผ่าน) จากฐานข้อมูลเสมอ พร้อมกำหนดอายุเซสชันตามกะการทำงาน (เช่น 8–9 ชั่วโมง)
 6. **ป้องกัน Race Condition ตอนตัดสต็อกบนเว็บออนไลน์:**
@@ -58,6 +59,6 @@ Skill นี้เป็นคู่มือบังคับด้านค�
 ## 3. ขั้นตอนตรวจสอบความปลอดภัยก่อนขึ้นเว็บจริง (Security Gate Workflow)
 
 1. **ตรวจการตั้งค่าโดเมน & Headers:** เทียบกับเช็กลิสต์ใน [domain-tls-cors-headers.md](./references/domain-tls-cors-headers.md)
-2. **ตรวจระบบ Auth & สิทธิ์ทุก Endpoint:** เทียบกับเกณฑ์ใน [auth-session-rbac.md](./references/auth-session-rbac.md) (ยืนยันว่าไม่มี API ใดลืมใส่ `Depends(get_current_user)` ยกเว้น `/api/auth/login` และ `/api/health`)
+2. **ตรวจระบบ Auth & สิทธิ์ทุก Endpoint:** เทียบกับเกณฑ์ใน [auth-session-rbac.md](./references/auth-session-rbac.md) (ยืนยันว่าไม่มี API ใดลืมใส่ `Depends(get_current_user)` ยกเว้น `/api/health`, `/api/auth/login`, `/api/auth/token`, `/api/auth/google/config`, `/api/auth/google` และ `/api/auth/google/dev-test` เฉพาะ dev)
 3. **ตรวจช่องโหว่ข้อมูล & Concurrency:** เทียบกับเกณฑ์ใน [api-data-audit-hardening.md](./references/api-data-audit-hardening.md)
 4. **รัน Build & Regression Check:** รัน Verification Gate ใน `whrmk-sdlc` เพื่อให้มั่นใจว่าการเพิ่มระบบความปลอดภัยไม่ทำให้ฟังก์ชันคลังสินค้าเดิมเสียหาย

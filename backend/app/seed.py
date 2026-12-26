@@ -7,6 +7,7 @@ from app.core.config import (
     INITIAL_ADMIN_USERNAME,
     IS_PRODUCTION,
 )
+from app.core.permissions import DEFAULT_STAFF_PERMISSIONS, set_user_permissions
 from app.core.security import hash_password
 from app.models.entities import (
     Category,
@@ -14,6 +15,7 @@ from app.models.entities import (
     Product,
     Supplier,
     User,
+    UserMenuPermission,
     Warehouse,
 )
 from app.schemas.api_schemas import StockOperationItemInput, StockTransactionCreate
@@ -23,6 +25,39 @@ from app.services.stock_service import create_stock_transaction
 def seed_initial_data(session: Session) -> None:
     existing_user = session.exec(select(User)).first()
     if existing_user:
+        if not IS_PRODUCTION:
+            # Backfill default dev emails for Google DEV TEST on existing local DBs
+            backfilled = False
+            for uname, default_email in (
+                ("admin", "admin@whrmk.co.th"),
+                ("staff", "staff@whrmk.co.th"),
+            ):
+                u = session.exec(select(User).where(User.username == uname)).first()
+                if u and not u.email:
+                    taken = session.exec(
+                        select(User).where(User.email == default_email)
+                    ).first()
+                    if not taken:
+                        u.email = default_email
+                        session.add(u)
+                        backfilled = True
+            if backfilled:
+                session.commit()
+            # Ensure dev staff user has default CRU menu permissions on existing local DBs
+            staff_user = session.exec(
+                select(User).where(User.username == "staff")
+            ).first()
+            if staff_user and staff_user.role != "admin":
+                has_perms = session.exec(
+                    select(UserMenuPermission).where(
+                        UserMenuPermission.user_id == staff_user.id
+                    )
+                ).first()
+                if not has_perms:
+                    set_user_permissions(
+                        session, staff_user.id, DEFAULT_STAFF_PERMISSIONS  # type: ignore[arg-type]
+                    )
+                    session.commit()
         return
 
     if IS_PRODUCTION:
@@ -47,6 +82,7 @@ def seed_initial_data(session: Session) -> None:
     # 1. Users (Admin & Staff — development demo only)
     admin = User(
         username="admin",
+        email="admin@whrmk.co.th",
         password_hash=hash_password("admin123"),
         full_name="ผู้ดูแลระบบหลัก (Admin)",
         role="admin",
@@ -54,6 +90,7 @@ def seed_initial_data(session: Session) -> None:
     )
     staff = User(
         username="staff",
+        email="staff@whrmk.co.th",
         password_hash=hash_password("staff123"),
         full_name="เจ้าหน้าที่คลังสินค้า (Staff)",
         role="staff",
@@ -61,6 +98,7 @@ def seed_initial_data(session: Session) -> None:
     )
     session.add_all([admin, staff])
     session.flush()
+    set_user_permissions(session, staff.id, DEFAULT_STAFF_PERMISSIONS)  # type: ignore[arg-type]
 
     # 2. Warehouses & Locations (Zones / Bins)
     wh_main = Warehouse(

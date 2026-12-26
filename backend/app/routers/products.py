@@ -1,11 +1,14 @@
 from typing import Annotated, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func
 from sqlmodel import Session, or_, select
 
+from app.core.audit import log_security_event
 from app.core.database import get_session
-from app.core.security import get_current_user, require_admin
-from app.models.entities import Category, Product, StockBalance, Supplier, User
+from app.core.permissions import require_any_read, require_permission
+from app.core.rate_limit import extract_client_ip
+from app.core.security import require_admin
+from app.models.entities import Category, Client, Product, ProductComponent, StockBalance, Supplier, User
 from app.schemas.api_schemas import (
     CategoryCreate,
     CategoryRead,
@@ -17,14 +20,29 @@ from app.schemas.api_schemas import (
 
 router = APIRouter(tags=["Categories & Products"])
 
+VALID_ITEM_TYPES = {"RM", "PKG", "FG", "SEMI", "BULK"}
+VALID_PRODUCT_STATUSES = {"ACTIVE", "DRAFT", "INACTIVE"}
+
 
 def build_product_read(session: Session, p: Product) -> ProductRead:
     cat = session.get(Category, p.category_id) if p.category_id else None
     sup = session.get(Supplier, p.default_supplier_id) if p.default_supplier_id else None
-    total_stock = int(
+    cli = session.get(Client, p.client_id) if p.client_id else None
+    total_stock = round(
+        float(
+            session.exec(
+                select(func.coalesce(func.sum(StockBalance.quantity), 0)).where(
+                    StockBalance.product_id == p.id
+                )
+            ).one()
+            or 0.0
+        ),
+        4,
+    )
+    component_count = int(
         session.exec(
-            select(func.coalesce(func.sum(StockBalance.quantity), 0)).where(
-                StockBalance.product_id == p.id
+            select(func.count(ProductComponent.id)).where(
+                ProductComponent.fg_product_id == p.id
             )
         ).one()
         or 0
@@ -32,12 +50,28 @@ def build_product_read(session: Session, p: Product) -> ProductRead:
     return ProductRead(
         id=p.id,  # type: ignore[arg-type]
         sku=p.sku,
+        source_product_id=p.source_product_id,
+        alt_codes=p.alt_codes,
         barcode=p.barcode,
         name=p.name,
+        nickname=p.nickname,
+        thai_name=p.thai_name,
         category_id=p.category_id,
         category_name=cat.name if cat else None,
         default_supplier_id=p.default_supplier_id,
         supplier_name=sup.name if sup else None,
+        client_id=p.client_id,
+        client_code=cli.code if cli else None,
+        client_name=cli.name if cli else None,
+        item_type=p.item_type or "FG",
+        product_status=p.product_status or "ACTIVE",
+        sales_channel=p.sales_channel,
+        pack_size_label=p.pack_size_label,
+        units_per_box=p.units_per_box,
+        boxes_per_carton=p.boxes_per_carton,
+        box_unit_name=p.box_unit_name or "กล่อง",
+        carton_unit_name=p.carton_unit_name or "ลัง",
+        image_url=p.image_url,
         unit=p.unit,
         cost_price=p.cost_price,
         selling_price=p.selling_price,
@@ -46,36 +80,122 @@ def build_product_read(session: Session, p: Product) -> ProductRead:
         is_active=p.is_active,
         total_stock=total_stock,
         is_low_stock=p.is_active and p.min_stock_level > 0 and total_stock < p.min_stock_level,
+        component_count=component_count,
+        linked_from_skus=[],
     )
+
+
+def build_products_read(
+    session: Session,
+    products: list[Product],
+    linked_from_map: Optional[dict[int, list[str]]] = None,
+) -> list[ProductRead]:
+    """Bulk-build ProductRead objects using constant queries instead of N+1 queries."""
+    if not products:
+        return []
+
+    cat_map = {c.id: c.name for c in session.exec(select(Category)).all() if c.id is not None}
+    sup_map = {s.id: s.name for s in session.exec(select(Supplier)).all() if s.id is not None}
+    cli_map = {
+        cl.id: (cl.code, cl.name)
+        for cl in session.exec(select(Client)).all()
+        if cl.id is not None
+    }
+    stock_rows = session.exec(
+        select(
+            StockBalance.product_id,
+            func.coalesce(func.sum(StockBalance.quantity), 0),
+        ).group_by(StockBalance.product_id)
+    ).all()
+    stock_map = {int(pid): round(float(qty or 0.0), 4) for pid, qty in stock_rows}
+
+    comp_rows = session.exec(
+        select(
+            ProductComponent.fg_product_id,
+            func.count(ProductComponent.id),
+        ).group_by(ProductComponent.fg_product_id)
+    ).all()
+    comp_count_map = {int(fg_id): int(cnt or 0) for fg_id, cnt in comp_rows}
+
+    result: list[ProductRead] = []
+    for p in products:
+        cli_info = cli_map.get(p.client_id) if p.client_id else None
+        total_stock = stock_map.get(p.id, 0.0) if p.id is not None else 0.0
+        result.append(
+            ProductRead(
+                id=p.id,  # type: ignore[arg-type]
+                sku=p.sku,
+                source_product_id=p.source_product_id,
+                alt_codes=p.alt_codes,
+                barcode=p.barcode,
+                name=p.name,
+                nickname=p.nickname,
+                thai_name=p.thai_name,
+                category_id=p.category_id,
+                category_name=cat_map.get(p.category_id) if p.category_id else None,
+                default_supplier_id=p.default_supplier_id,
+                supplier_name=sup_map.get(p.default_supplier_id)
+                if p.default_supplier_id
+                else None,
+                client_id=p.client_id,
+                client_code=cli_info[0] if cli_info else None,
+                client_name=cli_info[1] if cli_info else None,
+                item_type=p.item_type or "FG",
+                product_status=p.product_status or "ACTIVE",
+                sales_channel=p.sales_channel,
+                pack_size_label=p.pack_size_label,
+                units_per_box=p.units_per_box,
+                boxes_per_carton=p.boxes_per_carton,
+                box_unit_name=p.box_unit_name or "กล่อง",
+                carton_unit_name=p.carton_unit_name or "ลัง",
+                image_url=p.image_url,
+                unit=p.unit,
+                cost_price=p.cost_price,
+                selling_price=p.selling_price,
+                min_stock_level=p.min_stock_level,
+                track_lot_expiry=p.track_lot_expiry,
+                is_active=p.is_active,
+                total_stock=total_stock,
+                is_low_stock=p.is_active
+                and p.min_stock_level > 0
+                and total_stock < p.min_stock_level,
+                component_count=comp_count_map.get(p.id, 0) if p.id is not None else 0,
+                linked_from_skus=linked_from_map.get(p.id, [])
+                if (linked_from_map and p.id is not None)
+                else [],
+            )
+        )
+    return result
 
 
 @router.get("/api/categories", response_model=list[CategoryRead])
 def list_categories(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(get_current_user)],
+    _user: Annotated[User, Depends(require_any_read("products", "operations", "orders", "inventory"))],
 ) -> list[CategoryRead]:
     categories = session.exec(select(Category).order_by(Category.name)).all()
-    result: list[CategoryRead] = []
-    for c in categories:
-        cnt = session.exec(
-            select(func.count(Product.id)).where(Product.category_id == c.id)
-        ).one()
-        result.append(
-            CategoryRead(
-                id=c.id,  # type: ignore[arg-type]
-                name=c.name,
-                description=c.description,
-                product_count=int(cnt or 0),
-            )
+    cnt_rows = session.exec(
+        select(Product.category_id, func.count(Product.id))
+        .where(Product.category_id.is_not(None))  # type: ignore[union-attr]
+        .group_by(Product.category_id)
+    ).all()
+    cnt_map = {int(cid): int(cnt or 0) for cid, cnt in cnt_rows if cid is not None}
+    return [
+        CategoryRead(
+            id=c.id,  # type: ignore[arg-type]
+            name=c.name,
+            description=c.description,
+            product_count=cnt_map.get(c.id, 0) if c.id is not None else 0,
         )
-    return result
+        for c in categories
+    ]
 
 
 @router.post("/api/categories", response_model=CategoryRead, status_code=201)
 def create_category(
     payload: CategoryCreate,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    _admin: Annotated[User, Depends(require_permission("products", "create"))],
 ) -> CategoryRead:
     name = payload.name.strip()
     if session.exec(select(Category).where(Category.name == name)).first():
@@ -100,7 +220,7 @@ def update_category(
     category_id: int,
     payload: CategoryUpdate,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    _admin: Annotated[User, Depends(require_permission("products", "update"))],
 ) -> CategoryRead:
     cat = session.get(Category, category_id)
     if not cat:
@@ -154,34 +274,149 @@ def delete_category(
     session.commit()
 
 
+MAX_SEARCH_TOKENS = 8
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _search_rank(p: Product, q_low: str, first_tok: str) -> tuple[int, str]:
+    sku_low = (p.sku or "").lower()
+    bc_low = (p.barcode or "").lower()
+    alt_raw = (p.alt_codes or "").lower()
+    alt_tokens = {c.strip() for c in alt_raw.split(",") if c.strip()}
+    nick_low = (p.nickname or "").lower()
+    thai_low = (p.thai_name or "").lower()
+    if sku_low == q_low or (bc_low and bc_low == q_low):
+        return (0, sku_low)
+    if q_low in alt_tokens:
+        return (1, sku_low)
+    if nick_low and (nick_low == q_low or nick_low.startswith(q_low)):
+        return (2, sku_low)
+    if thai_low and (thai_low == q_low or thai_low.startswith(q_low)):
+        return (3, sku_low)
+    if (
+        (nick_low and (q_low in nick_low or first_tok in nick_low))
+        or (thai_low and (q_low in thai_low or first_tok in thai_low))
+        or (alt_raw and (q_low in alt_raw or first_tok in alt_raw))
+    ):
+        return (4, sku_low)
+    if sku_low.startswith(q_low):
+        return (5, sku_low)
+    return (6, sku_low)
+
+
+_LINKED_TYPE_ORDER = {"PKG": 0, "RM": 1, "BULK": 2, "SEMI": 3, "FG": 4}
+
+
 @router.get("/api/products", response_model=list[ProductRead])
 def list_products(
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(get_current_user)],
-    q: Optional[str] = Query(default=None),
+    _user: Annotated[User, Depends(require_any_read("products", "operations", "orders", "inventory"))],
+    q: Optional[str] = Query(default=None, max_length=120),
     category_id: Optional[int] = Query(default=None),
+    client_id: Optional[int] = Query(default=None),
+    item_type: Optional[str] = Query(default=None),
+    product_status: Optional[str] = Query(default=None),
+    sales_channel: Optional[str] = Query(default=None, max_length=80),
     low_stock_only: bool = Query(default=False),
+    stock_status: Optional[str] = Query(default=None),
+    include_linked: bool = Query(default=True),
     active_only: bool = Query(default=False),
 ) -> list[ProductRead]:
-    stmt = select(Product).order_by(Product.sku)
-    if active_only:
-        stmt = stmt.where(Product.is_active == True)  # noqa: E712
-    if category_id is not None:
-        stmt = stmt.where(Product.category_id == category_id)
-    if q and q.strip():
-        kw = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
-                Product.sku.ilike(kw),  # type: ignore[attr-defined]
-                Product.name.ilike(kw),  # type: ignore[attr-defined]
-                Product.barcode.ilike(kw),  # type: ignore[union-attr]
+    q_clean = q.strip() if q else ""
+    tokens: list[str] = []
+
+    def _apply_common_filters(s):
+        if active_only:
+            s = s.where(Product.is_active == True)  # noqa: E712
+        if category_id is not None:
+            s = s.where(Product.category_id == category_id)
+        if client_id is not None:
+            s = s.where(Product.client_id == client_id)
+        if item_type and item_type.strip().upper() != "ALL":
+            s = s.where(Product.item_type == item_type.strip().upper())
+        if product_status and product_status.strip().upper() != "ALL":
+            s = s.where(Product.product_status == product_status.strip().upper())
+        if sales_channel and sales_channel.strip():
+            ch_kw = f"%{_escape_like(sales_channel.strip())}%"
+            s = s.where(
+                Product.sales_channel.ilike(ch_kw, escape="\\")  # type: ignore[union-attr]
+            )
+        return s
+
+    linked_from_map: dict[int, list[str]] = {}
+    if q_clean:
+        tokens = [t.strip() for t in q_clean.split() if t.strip()][:MAX_SEARCH_TOKENS]
+        # Match against q across ALL categories first so FG->PKG/RM discovery works even when filtered
+        q_stmt = select(Product).order_by(Product.sku)
+        for tok in tokens:
+            kw = f"%{_escape_like(tok)}%"
+            q_stmt = q_stmt.where(
+                or_(
+                    Product.sku.ilike(kw, escape="\\"),  # type: ignore[attr-defined]
+                    Product.alt_codes.ilike(kw, escape="\\"),  # type: ignore[union-attr]
+                    Product.name.ilike(kw, escape="\\"),  # type: ignore[attr-defined]
+                    Product.barcode.ilike(kw, escape="\\"),  # type: ignore[union-attr]
+                    Product.nickname.ilike(kw, escape="\\"),  # type: ignore[union-attr]
+                    Product.thai_name.ilike(kw, escape="\\"),  # type: ignore[union-attr]
+                )
+            )
+        direct_all = list(session.exec(q_stmt).all())
+        direct_ids = {int(p.id) for p in direct_all if p.id is not None}
+
+        candidate_ids = set(direct_ids)
+        if include_linked and direct_all:
+            fg_sku_by_id = {
+                int(p.id): p.sku
+                for p in direct_all
+                if p.id is not None and (p.item_type or "").upper() == "FG"
+            }
+            if fg_sku_by_id:
+                links = session.exec(
+                    select(ProductComponent).where(
+                        ProductComponent.fg_product_id.in_(list(fg_sku_by_id.keys()))  # type: ignore[union-attr]
+                    )
+                ).all()
+                for ln in links:
+                    fg_sku = fg_sku_by_id.get(ln.fg_product_id)
+                    if not fg_sku:
+                        continue
+                    candidate_ids.add(ln.component_product_id)
+                    lst = linked_from_map.setdefault(ln.component_product_id, [])
+                    if fg_sku not in lst:
+                        lst.append(fg_sku)
+
+        if not candidate_ids:
+            return []
+
+        stmt = _apply_common_filters(
+            select(Product).where(Product.id.in_(list(candidate_ids)))  # type: ignore[union-attr]
+        )
+        products = list(session.exec(stmt).all())
+        q_low = q_clean.lower()
+        first_tok = tokens[0].lower()
+        products.sort(
+            key=lambda p: (
+                0 if (p.id is not None and int(p.id) in direct_ids) else 1,
+                _search_rank(p, q_low, first_tok)
+                if (p.id is not None and int(p.id) in direct_ids)
+                else (_LINKED_TYPE_ORDER.get(p.item_type or "PKG", 9), (p.sku or "").lower()),
             )
         )
+    else:
+        stmt = _apply_common_filters(select(Product).order_by(Product.sku))
+        products = list(session.exec(stmt).all())
 
-    products = session.exec(stmt).all()
-    items = [build_product_read(session, p) for p in products]
-    if low_stock_only:
+    items = build_products_read(session, products, linked_from_map=linked_from_map)
+    status_filter = (stock_status or "").strip().upper()
+    if low_stock_only or status_filter == "LOW_STOCK":
         items = [it for it in items if it.is_low_stock]
+    elif status_filter == "IN_STOCK":
+        items = [it for it in items if it.total_stock > 0]
+    elif status_filter == "OUT_OF_STOCK":
+        items = [it for it in items if it.total_stock <= 0]
     return items
 
 
@@ -189,7 +424,7 @@ def list_products(
 def lookup_product_by_code(
     code: str,
     session: Annotated[Session, Depends(get_session)],
-    _user: Annotated[User, Depends(get_current_user)],
+    _user: Annotated[User, Depends(require_any_read("products", "operations", "orders", "inventory"))],
 ) -> ProductRead:
     cleaned = code.strip()
     product = session.exec(
@@ -197,6 +432,12 @@ def lookup_product_by_code(
             or_(Product.barcode == cleaned, Product.sku == cleaned.upper(), Product.sku == cleaned)
         )
     ).first()
+    if not product:
+        product = session.exec(
+            select(Product).where(
+                func.lower(Product.nickname) == cleaned.lower()  # type: ignore[arg-type]
+            )
+        ).first()
     if not product:
         raise HTTPException(
             status_code=404, detail=f"ไม่พบสินค้าที่มีบาร์โค้ดหรือรหัส SKU: {cleaned}"
@@ -208,7 +449,7 @@ def lookup_product_by_code(
 def create_product(
     payload: ProductCreate,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    _admin: Annotated[User, Depends(require_permission("products", "create"))],
 ) -> ProductRead:
     sku = payload.sku.strip().upper()
     if session.exec(select(Product).where(Product.sku == sku)).first():
@@ -218,12 +459,36 @@ def create_product(
     if barcode and session.exec(select(Product).where(Product.barcode == barcode)).first():
         raise HTTPException(status_code=400, detail=f"บาร์โค้ด '{barcode}' ซ้ำกับสินค้าอื่นในระบบ")
 
+    item_type = (payload.item_type or "FG").strip().upper()
+    if item_type not in VALID_ITEM_TYPES:
+        raise HTTPException(status_code=400, detail="ประเภทสต็อกต้องเป็น RM, PKG, FG, SEMI หรือ BULK")
+    product_status = (payload.product_status or "ACTIVE").strip().upper()
+    if product_status not in VALID_PRODUCT_STATUSES:
+        raise HTTPException(
+            status_code=400, detail="สถานะสินค้าต้องเป็น ACTIVE, DRAFT หรือ INACTIVE"
+        )
+    if payload.client_id is not None and not session.get(Client, payload.client_id):
+        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแบรนด์ลูกค้า")
+
     product = Product(
         sku=sku,
+        alt_codes=(payload.alt_codes or "").strip() or None,
         barcode=barcode,
         name=payload.name.strip(),
+        nickname=(payload.nickname or "").strip() or None,
+        thai_name=(payload.thai_name or "").strip() or None,
         category_id=payload.category_id,
         default_supplier_id=payload.default_supplier_id,
+        client_id=payload.client_id,
+        item_type=item_type,
+        product_status=product_status,
+        sales_channel=(payload.sales_channel or "").strip() or None,
+        pack_size_label=(payload.pack_size_label or "").strip() or None,
+        units_per_box=payload.units_per_box,
+        boxes_per_carton=payload.boxes_per_carton,
+        box_unit_name=(payload.box_unit_name or "กล่อง").strip() or "กล่อง",
+        carton_unit_name=(payload.carton_unit_name or "ลัง").strip() or "ลัง",
+        image_url=(payload.image_url or "").strip() or None,
         unit=payload.unit.strip() or "ชิ้น",
         cost_price=max(payload.cost_price, 0.0),
         selling_price=max(payload.selling_price, 0.0),
@@ -241,12 +506,15 @@ def create_product(
 def update_product(
     product_id: int,
     payload: ProductUpdate,
+    request: Request,
     session: Annotated[Session, Depends(get_session)],
-    _admin: Annotated[User, Depends(require_admin)],
+    current_admin: Annotated[User, Depends(require_permission("products", "update"))],
 ) -> ProductRead:
     product = session.get(Product, product_id)
     if not product:
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลสินค้า")
+
+    old_cost_price = product.cost_price
 
     if payload.sku is not None:
         new_sku = payload.sku.strip().upper()
@@ -273,10 +541,46 @@ def update_product(
 
     if payload.name is not None:
         product.name = payload.name.strip()
+    if "alt_codes" in payload.model_fields_set:
+        product.alt_codes = (payload.alt_codes or "").strip() or None
+    if "nickname" in payload.model_fields_set:
+        product.nickname = (payload.nickname or "").strip() or None
+    if "thai_name" in payload.model_fields_set:
+        product.thai_name = (payload.thai_name or "").strip() or None
     if "category_id" in payload.model_fields_set:
         product.category_id = payload.category_id
     if "default_supplier_id" in payload.model_fields_set:
         product.default_supplier_id = payload.default_supplier_id
+    if "client_id" in payload.model_fields_set:
+        if payload.client_id is not None and not session.get(Client, payload.client_id):
+            raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแบรนด์ลูกค้า")
+        product.client_id = payload.client_id
+    if payload.item_type is not None:
+        new_type = payload.item_type.strip().upper()
+        if new_type not in VALID_ITEM_TYPES:
+            raise HTTPException(status_code=400, detail="ประเภทสต็อกต้องเป็น RM, PKG, FG, SEMI หรือ BULK")
+        product.item_type = new_type
+    if payload.product_status is not None:
+        new_status = payload.product_status.strip().upper()
+        if new_status not in VALID_PRODUCT_STATUSES:
+            raise HTTPException(
+                status_code=400, detail="สถานะสินค้าต้องเป็น ACTIVE, DRAFT หรือ INACTIVE"
+            )
+        product.product_status = new_status
+    if "sales_channel" in payload.model_fields_set:
+        product.sales_channel = (payload.sales_channel or "").strip() or None
+    if "pack_size_label" in payload.model_fields_set:
+        product.pack_size_label = (payload.pack_size_label or "").strip() or None
+    if "units_per_box" in payload.model_fields_set:
+        product.units_per_box = payload.units_per_box
+    if "boxes_per_carton" in payload.model_fields_set:
+        product.boxes_per_carton = payload.boxes_per_carton
+    if payload.box_unit_name is not None:
+        product.box_unit_name = payload.box_unit_name.strip() or "กล่อง"
+    if payload.carton_unit_name is not None:
+        product.carton_unit_name = payload.carton_unit_name.strip() or "ลัง"
+    if "image_url" in payload.model_fields_set:
+        product.image_url = (payload.image_url or "").strip() or None
     if payload.unit is not None:
         product.unit = payload.unit.strip() or "ชิ้น"
     if payload.cost_price is not None:
@@ -293,4 +597,14 @@ def update_product(
     session.add(product)
     session.commit()
     session.refresh(product)
+
+    if payload.cost_price is not None and product.cost_price != old_cost_price:
+        log_security_event(
+            "PRODUCT_COST_UPDATED",
+            actor=current_admin.username,
+            client_ip=extract_client_ip(request),
+            target=product.sku,
+            detail=f"old_cost={old_cost_price},new_cost={product.cost_price}",
+        )
+
     return build_product_read(session, product)
