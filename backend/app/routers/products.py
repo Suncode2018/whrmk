@@ -1,3 +1,4 @@
+import re
 from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func
@@ -27,15 +28,54 @@ from app.schemas.api_schemas import (
     CategoryCreate,
     CategoryRead,
     CategoryUpdate,
+    NextSkuRead,
     ProductCreate,
     ProductRead,
     ProductUpdate,
 )
+from app.services.stock_service import get_effective_qty_decimals
 
 router = APIRouter(tags=["Categories & Products"])
 
 VALID_ITEM_TYPES = {"RM", "PKG", "FG", "SEMI", "BULK"}
 VALID_PRODUCT_STATUSES = {"ACTIVE", "DRAFT", "INACTIVE"}
+
+SKU_PREFIX_BY_TYPE: dict[str, str] = {
+    "RM": "T18888",
+    "PKG": "T28888",
+    "BULK": "T38888",
+    "SEMI": "T48888",
+    "FG": "T58888",
+}
+
+
+def generate_next_sku(session: Session, item_type: str) -> NextSkuRead:
+    itype = (item_type or "FG").strip().upper()
+    if itype == "PK":
+        itype = "PKG"
+    if itype not in SKU_PREFIX_BY_TYPE:
+        raise HTTPException(
+            status_code=400,
+            detail="ประเภทสต็อกต้องเป็น RM, PKG, FG, SEMI หรือ BULK",
+        )
+    prefix = SKU_PREFIX_BY_TYPE[itype]
+    pattern = re.compile(rf"^{re.escape(prefix)}(\d+)$")
+    existing_skus = session.exec(
+        select(Product.sku).where(Product.sku.like(f"{prefix}%"))
+    ).all()
+    max_seq = 0
+    for existing in existing_skus:
+        m = pattern.fullmatch((existing or "").strip().upper())
+        if m:
+            val = int(m.group(1))
+            if val > max_seq:
+                max_seq = val
+    next_seq = max_seq + 1
+    candidate = f"{prefix}{next_seq:04d}"
+    while session.exec(select(Product.id).where(Product.sku == candidate)).first():
+        next_seq += 1
+        candidate = f"{prefix}{next_seq:04d}"
+    return NextSkuRead(item_type=itype, prefix=prefix, next_seq=next_seq, sku=candidate)
 
 
 def validate_packaging_hierarchy(
@@ -310,6 +350,10 @@ def build_products_read(
                 thumb_url=signed_thumb_url,
                 image_count=img_count_map.get(p.id, 0) if p.id is not None else 0,
                 unit=p.unit,
+                qty_decimals=p.qty_decimals,
+                effective_qty_decimals=get_effective_qty_decimals(
+                    p.item_type, p.unit, p.qty_decimals
+                ),
                 cost_price=p.cost_price,
                 selling_price=p.selling_price,
                 min_stock_level=p.min_stock_level,
@@ -603,6 +647,15 @@ def list_products(
     return items
 
 
+@router.get("/api/products/next-sku", response_model=NextSkuRead)
+def get_next_sku(
+    session: Annotated[Session, Depends(get_session)],
+    _user: Annotated[User, Depends(require_permission("products", "create"))],
+    item_type: str = Query(default="FG"),
+) -> NextSkuRead:
+    return generate_next_sku(session, item_type)
+
+
 @router.get("/api/products/lookup/{code}", response_model=ProductRead)
 def lookup_product_by_code(
     code: str,
@@ -621,6 +674,23 @@ def lookup_product_by_code(
                 func.lower(Product.nickname) == cleaned.lower()  # type: ignore[arg-type]
             )
         ).first()
+    if not product and cleaned:
+        escaped = _escape_like(cleaned)
+        alt_candidates = session.exec(
+            select(Product).where(
+                Product.alt_codes.ilike(f"%{escaped}%", escape="\\")  # type: ignore[union-attr]
+            )
+        ).all()
+        target_low = cleaned.lower()
+        for cand in alt_candidates:
+            tokens = {
+                tok.strip().lower()
+                for tok in (cand.alt_codes or "").split(",")
+                if tok.strip()
+            }
+            if target_low in tokens:
+                product = cand
+                break
     if not product:
         raise HTTPException(
             status_code=404, detail=f"ไม่พบสินค้าที่มีบาร์โค้ดหรือรหัส SKU: {cleaned}"
@@ -634,17 +704,28 @@ def create_product(
     session: Annotated[Session, Depends(get_session)],
     _admin: Annotated[User, Depends(require_permission("products", "create"))],
 ) -> ProductRead:
-    sku = payload.sku.strip().upper()
-    if session.exec(select(Product).where(Product.sku == sku)).first():
-        raise HTTPException(status_code=400, detail=f"รหัส SKU '{sku}' มีในระบบแล้ว")
+    item_type = (payload.item_type or "FG").strip().upper()
+    if item_type == "PK":
+        item_type = "PKG"
+    if item_type not in VALID_ITEM_TYPES:
+        raise HTTPException(status_code=400, detail="ประเภทสต็อกต้องเป็น RM, PKG, FG, SEMI หรือ BULK")
+
+    raw_sku = (payload.sku or "").strip().upper()
+    if not raw_sku:
+        sku = generate_next_sku(session, item_type).sku
+    else:
+        sku = raw_sku
+        if session.exec(select(Product).where(Product.sku == sku)).first():
+            suggested = generate_next_sku(session, item_type).sku
+            raise HTTPException(
+                status_code=400,
+                detail=f"รหัส SKU '{sku}' มีในระบบแล้ว (รหัสอัตโนมัติถัดไป: {suggested})",
+            )
 
     barcode = (payload.barcode or "").strip() or None
     if barcode and session.exec(select(Product).where(Product.barcode == barcode)).first():
         raise HTTPException(status_code=400, detail=f"บาร์โค้ด '{barcode}' ซ้ำกับสินค้าอื่นในระบบ")
 
-    item_type = (payload.item_type or "FG").strip().upper()
-    if item_type not in VALID_ITEM_TYPES:
-        raise HTTPException(status_code=400, detail="ประเภทสต็อกต้องเป็น RM, PKG, FG, SEMI หรือ BULK")
     product_status = (payload.product_status or "ACTIVE").strip().upper()
     if product_status not in VALID_PRODUCT_STATUSES:
         raise HTTPException(
@@ -685,6 +766,7 @@ def create_product(
         pallet_unit_name=(payload.pallet_unit_name or "เลท").strip() or "เลท",
         image_url=strip_media_signature(payload.image_url),
         unit=payload.unit.strip() or "ชิ้น",
+        qty_decimals=payload.qty_decimals,
         cost_price=max(payload.cost_price, 0.0),
         selling_price=max(payload.selling_price, 0.0),
         min_stock_level=max(payload.min_stock_level, 0),
@@ -809,6 +891,8 @@ def update_product(
         product.image_url = strip_media_signature(payload.image_url)
     if payload.unit is not None:
         product.unit = payload.unit.strip() or "ชิ้น"
+    if "qty_decimals" in payload.model_fields_set:
+        product.qty_decimals = payload.qty_decimals
     if payload.cost_price is not None:
         product.cost_price = max(payload.cost_price, 0.0)
     if payload.selling_price is not None:

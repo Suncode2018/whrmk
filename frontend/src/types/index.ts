@@ -40,6 +40,13 @@ export interface MenuDefinition {
   admin_only: boolean;
 }
 
+export type UiTheme = 'light' | 'blue' | 'dark';
+
+export interface UserUiPreferences {
+  pinned_menus?: string[] | null;
+  theme?: UiTheme | null;
+}
+
 export interface User {
   id: number;
   username: string;
@@ -50,6 +57,7 @@ export interface User {
   is_active: boolean;
   created_at: string;
   permissions: Partial<Record<MenuKey, MenuPermissionFlags>>;
+  ui_preferences?: UserUiPreferences;
 }
 
 export interface GoogleAuthConfig {
@@ -96,6 +104,8 @@ export interface Supplier {
   email: string | null;
   address: string | null;
   is_active: boolean;
+  product_count?: number;
+  inbound_count?: number;
 }
 
 export interface Category {
@@ -173,6 +183,8 @@ export interface Product {
   thumb_url?: string | null;
   image_count?: number;
   unit: string;
+  qty_decimals?: number | null;
+  effective_qty_decimals?: number;
   cost_price: number;
   selling_price: number;
   min_stock_level: number;
@@ -221,6 +233,8 @@ export interface StockBalance {
   thumb_url?: string | null;
   image_count?: number;
   unit: string;
+  qty_decimals?: number | null;
+  effective_qty_decimals?: number;
   cost_price: number;
   min_stock_level: number;
   track_lot_expiry: boolean;
@@ -470,6 +484,8 @@ export interface InboundOrderLine {
   product_nickname: string | null;
   item_type: string;
   unit: string;
+  qty_decimals?: number | null;
+  effective_qty_decimals?: number;
   barcode: string | null;
   track_lot_expiry: boolean;
   units_per_box: number | null;

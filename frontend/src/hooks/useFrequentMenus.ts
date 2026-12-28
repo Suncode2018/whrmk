@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { NavItem } from '../config/navItems';
+import { useAuth } from '../context/AuthContext';
 
 export interface MenuUsageRecord {
   to: string;
@@ -67,6 +68,56 @@ function writeUsage(key: string, map: Record<string, MenuUsageRecord>): void {
   window.dispatchEvent(new CustomEvent(UPDATE_EVENT, { detail: { key } }));
 }
 
+function extractPinnedOrder(map: Record<string, MenuUsageRecord>): string[] {
+  return Object.values(map)
+    .filter((rec) => rec.pinned)
+    .sort((a, b) => {
+      const aPin = a.pinnedAt && a.pinnedAt > 0 ? a.pinnedAt : Number.MAX_SAFE_INTEGER;
+      const bPin = b.pinnedAt && b.pinnedAt > 0 ? b.pinnedAt : Number.MAX_SAFE_INTEGER;
+      if (aPin !== bPin) return aPin - bPin;
+      return a.to.localeCompare(b.to);
+    })
+    .map((rec) => rec.to);
+}
+
+export function getLocalPinnedOrder(username: string | null | undefined): string[] {
+  return extractPinnedOrder(readUsage(getStorageKey(username)));
+}
+
+export function applyServerPinnedMenus(
+  username: string | null | undefined,
+  pinnedPaths: string[]
+): void {
+  const key = getStorageKey(username);
+  const current = readUsage(key);
+  const existingOrder = extractPinnedOrder(current);
+  const sameOrder =
+    existingOrder.length === pinnedPaths.length &&
+    existingOrder.every((path, idx) => path === pinnedPaths[idx]);
+  if (sameOrder) return;
+
+  const next: Record<string, MenuUsageRecord> = {};
+  for (const [to, rec] of Object.entries(current)) {
+    next[to] = {
+      ...rec,
+      pinned: false,
+      pinnedAt: null,
+    };
+  }
+  const base = Date.now();
+  pinnedPaths.forEach((path, idx) => {
+    const existing = next[path];
+    next[path] = {
+      to: path,
+      count: existing?.count || 0,
+      lastUsedAt: existing?.lastUsedAt || 0,
+      pinned: true,
+      pinnedAt: base + idx,
+    };
+  });
+  writeUsage(key, next);
+}
+
 export function computeFrecencyScore(
   rec: Pick<MenuUsageRecord, 'count' | 'lastUsedAt'>,
   now: number
@@ -126,9 +177,19 @@ export function useFrequentMenus(
   username: string | null | undefined,
   allowedMenus: NavItem[]
 ) {
+  const { user, updateUiPreferences } = useAuth();
+  const isLoggedIn = Boolean(user);
   const storageKey = useMemo(() => getStorageKey(username), [username]);
   const [usageMap, setUsageMap] = useState<Record<string, MenuUsageRecord>>(() =>
     readUsage(storageKey)
+  );
+
+  const syncPinsFromMap = useCallback(
+    (map: Record<string, MenuUsageRecord>) => {
+      if (!isLoggedIn) return;
+      void updateUiPreferences({ pinned_menus: extractPinnedOrder(map) });
+    },
+    [isLoggedIn, updateUiPreferences]
   );
 
   useEffect(() => {
@@ -235,8 +296,9 @@ export function useFrequentMenus(
         };
       }
       writeUsage(storageKey, current);
+      syncPinsFromMap(current);
     },
-    [storageKey]
+    [storageKey, syncPinsFromMap]
   );
 
   const resetUsage = useCallback(() => {
@@ -284,8 +346,9 @@ export function useFrequentMenus(
         };
       });
       writeUsage(storageKey, current);
+      syncPinsFromMap(current);
     },
-    [rankedMenus, storageKey]
+    [rankedMenus, storageKey, syncPinsFromMap]
   );
 
   const movePinned = useCallback(
@@ -309,7 +372,10 @@ export function useFrequentMenus(
       }
     }
     writeUsage(storageKey, next);
-  }, [storageKey]);
+    if (isLoggedIn) {
+      void updateUiPreferences({ pinned_menus: [] });
+    }
+  }, [storageKey, isLoggedIn, updateUiPreferences]);
 
   return {
     rankedMenus,

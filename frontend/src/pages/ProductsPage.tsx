@@ -52,6 +52,7 @@ import {
   formatPackBreakdown,
   formatPackSpecSummary,
   formatPackTooltip,
+  getEffectiveQtyDecimals,
 } from '../utils/format';
 
 const ITEM_TYPE_CLS: Record<ItemType, string> = {
@@ -235,6 +236,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({ linkedOnly = false }
 
   // Product Form State
   const [sku, setSku] = useState('');
+  const [skuMode, setSkuMode] = useState<'auto' | 'custom'>('auto');
+  const [autoSuggestedSku, setAutoSuggestedSku] = useState('');
+  const [autoSkuPrefix, setAutoSkuPrefix] = useState('');
   const [altCodes, setAltCodes] = useState('');
   const [barcode, setBarcode] = useState('');
   const [name, setName] = useState('');
@@ -257,6 +261,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({ linkedOnly = false }
   const [palletUnitName, setPalletUnitName] = useState('เลท');
   const [imageUrl, setImageUrl] = useState('');
   const [unit, setUnit] = useState('ชิ้น');
+  const [qtyDecimals, setQtyDecimals] = useState('');
   const [costPrice, setCostPrice] = useState('0');
   const [sellingPrice, setSellingPrice] = useState('0');
   const [minStock, setMinStock] = useState('0');
@@ -414,9 +419,36 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({ linkedOnly = false }
     });
   };
 
+  const {
+    data: nextSkuData,
+    isFetching: loadingNextSku,
+    refetch: refetchNextSku,
+  } = useQuery<{ item_type: string; prefix: string; next_seq: number; sku: string }>({
+    queryKey: ['next-sku', formItemType],
+    queryFn: () =>
+      apiFetch<{ item_type: string; prefix: string; next_seq: number; sku: string }>(
+        `/api/products/next-sku?item_type=${encodeURIComponent(formItemType)}`
+      ),
+    enabled: productModalOpen && !editingProduct,
+    staleTime: 0,
+    gcTime: 0,
+  });
+
+  useEffect(() => {
+    if (!productModalOpen || editingProduct || !nextSkuData) return;
+    setAutoSuggestedSku(nextSkuData.sku);
+    setAutoSkuPrefix(nextSkuData.prefix);
+    if (skuMode === 'auto') {
+      setSku(nextSkuData.sku);
+    }
+  }, [nextSkuData, productModalOpen, editingProduct, skuMode]);
+
   const openCreateModal = () => {
     setEditingProduct(null);
     setSku('');
+    setSkuMode('auto');
+    setAutoSuggestedSku('');
+    setAutoSkuPrefix('');
     setAltCodes('');
     setBarcode('');
     setName('');
@@ -444,6 +476,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({ linkedOnly = false }
     setPalletUnitName('เลท');
     setImageUrl('');
     setUnit('ชิ้น');
+    setQtyDecimals('');
     setCostPrice('0');
     setSellingPrice('0');
     setMinStock('10');
@@ -457,6 +490,9 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({ linkedOnly = false }
   const openEditModal = (p: Product) => {
     setEditingProduct(p);
     setSku(p.sku);
+    setSkuMode('custom');
+    setAutoSuggestedSku('');
+    setAutoSkuPrefix('');
     setAltCodes(p.alt_codes || '');
     setBarcode(p.barcode || '');
     setName(p.name);
@@ -479,6 +515,11 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({ linkedOnly = false }
     setPalletUnitName(p.pallet_unit_name || 'เลท');
     setImageUrl(p.image_url || '');
     setUnit(p.unit);
+    setQtyDecimals(
+      p.qty_decimals !== null && p.qty_decimals !== undefined
+        ? String(p.qty_decimals)
+        : ''
+    );
     setCostPrice(String(p.cost_price));
     setSellingPrice(String(p.selling_price));
     setMinStock(String(p.min_stock_level));
@@ -524,6 +565,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({ linkedOnly = false }
             : null,
         pallet_unit_name: palletUnitName.trim() || 'เลท',
         unit,
+        qty_decimals: qtyDecimals === '' ? null : Number(qtyDecimals),
         cost_price: Number(costPrice) || 0,
         selling_price: Number(sellingPrice) || 0,
         min_stock_level: Number(minStock) || 0,
@@ -548,6 +590,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({ linkedOnly = false }
       void qc.invalidateQueries({ queryKey: ['products'] });
       void qc.invalidateQueries({ queryKey: ['categories'] });
       void qc.invalidateQueries({ queryKey: ['dashboard-summary'] });
+      void qc.invalidateQueries({ queryKey: ['next-sku'] });
       setProductModalOpen(false);
     },
     onError: (err) => {
@@ -1637,15 +1680,118 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({ linkedOnly = false }
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">
-                    รหัสสินค้า (SKU) *
+                    หมวดหมู่ / ประเภทสินค้า
                   </label>
-                  <input
-                    type="text"
-                    value={sku}
-                    onChange={(e) => setSku(e.target.value)}
-                    placeholder="เช่น SKU-BOX-001"
-                    className="owui-input font-mono"
-                  />
+                  <select
+                    value={formCatId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setFormCatId(nextId);
+                      const matched = categories.find((c) => String(c.id) === nextId);
+                      if (matched && VALID_ITEM_TYPES.has(matched.name.toUpperCase())) {
+                        setFormItemType(matched.name.toUpperCase() as ItemType);
+                      }
+                    }}
+                    className="owui-input"
+                  >
+                    <option value="">-- ไม่ระบุหมวดหมู่ --</option>
+                    {categories.map((c) => (
+                      <option key={c.id} value={String(c.id)}>
+                        {formatItemTypeLabel(c.name)}
+                        {c.description ? ` — ${c.description}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">
+                    สถานะสินค้า
+                  </label>
+                  <select
+                    value={formStatus}
+                    onChange={(e) => setFormStatus(e.target.value as ProductStatus)}
+                    className="owui-input"
+                  >
+                    <option value="ACTIVE">พร้อมใช้ (Active)</option>
+                    <option value="DRAFT">ร่าง (Draft)</option>
+                    <option value="INACTIVE">ปิดใช้ (Inactive)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300">
+                      รหัสสินค้า (SKU) *
+                    </label>
+                    {!editingProduct && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                          skuMode === 'auto'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {skuMode === 'auto' ? 'อัตโนมัติ' : 'กำหนดเอง'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={sku}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSku(val);
+                        if (!editingProduct) {
+                          if (
+                            autoSuggestedSku &&
+                            val.trim().toUpperCase() === autoSuggestedSku
+                          ) {
+                            setSkuMode('auto');
+                          } else {
+                            setSkuMode('custom');
+                          }
+                        }
+                      }}
+                      placeholder={
+                        !editingProduct && loadingNextSku
+                          ? 'กำลังคำนวณรหัสถัดไป...'
+                          : 'เช่น T588880142 หรือกำหนดเอง'
+                      }
+                      className="owui-input font-mono"
+                    />
+                    {!editingProduct && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSkuMode('auto');
+                          if (autoSuggestedSku) {
+                            setSku(autoSuggestedSku);
+                          }
+                          void refetchNextSku();
+                        }}
+                        title={
+                          skuMode === 'custom'
+                            ? `กลับไปใช้รหัสอัตโนมัติ (${autoSuggestedSku || 'รันถัดไป'})`
+                            : 'ดึงรหัสอัตโนมัติล่าสุด'
+                        }
+                        className="owui-btn-secondary px-2.5 shrink-0"
+                      >
+                        <RotateCcw
+                          className={`w-3.5 h-3.5 ${loadingNextSku ? 'animate-spin' : ''}`}
+                        />
+                      </button>
+                    )}
+                  </div>
+                  {!editingProduct && (
+                    <p className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1">
+                      {skuMode === 'auto'
+                        ? `รันต่ออัตโนมัติ (${autoSkuPrefix || 'T58888'}xxxx) · พิมพ์แก้ไขเป็นรหัสเองได้ทันที`
+                        : `ใช้รหัสที่กำหนดเอง · กดปุ่ม ↺ เพื่อกลับไปใช้ ${autoSuggestedSku || 'รหัสอัตโนมัติ'}`}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">
@@ -1703,49 +1849,7 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({ linkedOnly = false }
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">
-                    หมวดหมู่ / ประเภทสินค้า
-                  </label>
-                  <select
-                    value={formCatId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setFormCatId(nextId);
-                      const matched = categories.find((c) => String(c.id) === nextId);
-                      if (matched && VALID_ITEM_TYPES.has(matched.name.toUpperCase())) {
-                        setFormItemType(matched.name.toUpperCase() as ItemType);
-                      }
-                    }}
-                    className="owui-input"
-                  >
-                    <option value="">-- ไม่ระบุหมวดหมู่ --</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={String(c.id)}>
-                        {formatItemTypeLabel(c.name)}
-                        {c.description ? ` — ${c.description}` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">
-                    สถานะสินค้า
-                  </label>
-                  <select
-                    value={formStatus}
-                    onChange={(e) => setFormStatus(e.target.value as ProductStatus)}
-                    className="owui-input"
-                  >
-                    <option value="ACTIVE">พร้อมใช้ (Active)</option>
-                    <option value="DRAFT">ร่าง (Draft)</option>
-                    <option value="INACTIVE">ปิดใช้ (Inactive)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">
                     หน่วยนับ *
@@ -1757,6 +1861,40 @@ export const ProductsPage: React.FC<ProductsPageProps> = ({ linkedOnly = false }
                     placeholder="เช่น PCS, KG, ชิ้น, กล่อง"
                     className="owui-input"
                   />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">
+                    ทศนิยมจำนวน
+                  </label>
+                  <select
+                    value={qtyDecimals}
+                    onChange={(e) => setQtyDecimals(e.target.value)}
+                    className="owui-input"
+                  >
+                    <option value="">
+                      อัตโนมัติ (
+                      {getEffectiveQtyDecimals({
+                        item_type: formItemType,
+                        unit,
+                        qty_decimals: null,
+                      })}{' '}
+                      ตำแหน่ง)
+                    </option>
+                    <option value="0">0 ตำแหน่ง (จำนวนเต็ม)</option>
+                    <option value="1">1 ตำแหน่ง (0.1)</option>
+                    <option value="2">2 ตำแหน่ง (0.01)</option>
+                    <option value="3">3 ตำแหน่ง (0.001)</option>
+                    <option value="4">4 ตำแหน่ง (0.0001)</option>
+                  </select>
+                  <p className="text-[10px] text-neutral-500 dark:text-neutral-400 mt-1">
+                    {qtyDecimals === ''
+                      ? `ค่าแนะนำตอนนี้: ${getEffectiveQtyDecimals({
+                          item_type: formItemType,
+                          unit,
+                          qty_decimals: null,
+                        })} ตำแหน่ง (RM/BULK=4, PK/FG=0)`
+                      : `บังคับใช้ ${qtyDecimals} ตำแหน่งสำหรับสินค้านี้`}
+                  </p>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-neutral-600 dark:text-neutral-300 mb-1.5">

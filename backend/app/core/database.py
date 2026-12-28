@@ -41,6 +41,8 @@ def _ensure_additive_migrations() -> None:
                         "ALTER TABLE users ADD COLUMN approval_status VARCHAR(20) NOT NULL DEFAULT 'APPROVED'"
                     )
                 )
+            if "ui_preferences" not in columns:
+                conn.execute(text("ALTER TABLE users ADD COLUMN ui_preferences TEXT"))
 
     if "suppliers" in tables:
         columns = {col["name"] for col in inspector.get_columns("suppliers")}
@@ -71,6 +73,7 @@ def _ensure_additive_migrations() -> None:
             ("pallet_hi", "INTEGER"),
             ("pallet_unit_name", "VARCHAR(32) NOT NULL DEFAULT 'เลท'"),
             ("image_url", "VARCHAR(255)"),
+            ("qty_decimals", "INTEGER"),
         ]
         with engine.begin() as conn:
             for col_name, col_sql in product_additions:

@@ -1,4 +1,5 @@
 from datetime import date, datetime, timezone
+import math
 from typing import Optional
 from fastapi import HTTPException, status
 from sqlmodel import Session, select
@@ -28,6 +29,71 @@ PREFIX_MAP = {
     "TRANSFER": "TRF",
     "ADJUSTMENT": "ADJ",
 }
+
+WEIGHT_VOLUME_UNITS = {
+    "KG",
+    "G",
+    "MG",
+    "L",
+    "ML",
+    "CC",
+    "กก.",
+    "กก",
+    "ก.ก.",
+    "ก.ก",
+    "กรัม",
+    "ลิตร",
+    "มล.",
+    "มล",
+}
+_WEIGHT_VOLUME_UNITS_UPPER = {u.upper() for u in WEIGHT_VOLUME_UNITS}
+
+
+def get_effective_qty_decimals(
+    item_type: Optional[str],
+    unit: Optional[str],
+    qty_decimals: Optional[int] = None,
+) -> int:
+    if qty_decimals is not None:
+        return max(0, min(4, int(qty_decimals)))
+    itype = (item_type or "").strip().upper()
+    if itype in ("RM", "BULK"):
+        return 4
+    if itype == "SEMI":
+        u_norm = (unit or "").strip().upper()
+        if u_norm in _WEIGHT_VOLUME_UNITS_UPPER:
+            return 4
+    return 0
+
+
+def _format_plain_decimal(value: float) -> str:
+    text = f"{value:.6f}".rstrip("0").rstrip(".")
+    return text if text and text != "-0" else "0"
+
+
+def validate_qty_precision(
+    value: float,
+    decimals: int,
+    sku: str,
+    field_label: str = "จำนวน",
+) -> None:
+    if not math.isfinite(value):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{field_label}ของ {sku} ไม่ถูกต้อง",
+        )
+    rounded = round(float(value), decimals)
+    if abs(float(value) - rounded) > 1e-7:
+        val_txt = _format_plain_decimal(float(value))
+        if decimals == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{field_label}ของ {sku} ต้องเป็นจำนวนเต็ม (ทศนิยม 0 ตำแหน่ง) แต่ได้รับ {val_txt}",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"{field_label}ของ {sku} รองรับทศนิยมได้ไม่เกิน {decimals} ตำแหน่ง (ได้รับ {val_txt})",
+        )
 
 
 def normalize_lot(lot: Optional[str]) -> str:
@@ -152,6 +218,9 @@ def create_stock_transaction(
             )
 
         lot_no = normalize_lot(item.lot_number)
+        eff_decimals = get_effective_qty_decimals(
+            product.item_type, product.unit, product.qty_decimals
+        )
         unit_cost = (
             item.unit_cost if item.unit_cost is not None else product.cost_price
         )
@@ -167,6 +236,9 @@ def create_stock_transaction(
                     status_code=400,
                     detail=f"รายการที่ {idx} ({product.sku}): จำนวนรับเข้าต้องมากกว่า 0",
                 )
+            validate_qty_precision(
+                item.quantity, eff_decimals, product.sku, f"รายการที่ {idx} จำนวนรับเข้า"
+            )
             if product.track_lot_expiry and (lot_no == "-" or item.expiry_date is None):
                 raise HTTPException(
                     status_code=400,
@@ -222,6 +294,9 @@ def create_stock_transaction(
                     status_code=400,
                     detail=f"รายการที่ {idx} ({product.sku}): จำนวนเบิกออกต้องมากกว่า 0",
                 )
+            validate_qty_precision(
+                item.quantity, eff_decimals, product.sku, f"รายการที่ {idx} จำนวนเบิกออก"
+            )
             balance = _select_balance(
                 session,
                 product.id,  # type: ignore[arg-type]
@@ -279,6 +354,9 @@ def create_stock_transaction(
                     status_code=400,
                     detail=f"รายการที่ {idx} ({product.sku}): จำนวนโอนย้ายต้องมากกว่า 0",
                 )
+            validate_qty_precision(
+                item.quantity, eff_decimals, product.sku, f"รายการที่ {idx} จำนวนโอนย้าย"
+            )
             src_balance = _select_balance(
                 session,
                 product.id,  # type: ignore[arg-type]
@@ -358,8 +436,20 @@ def create_stock_transaction(
                         status_code=400,
                         detail=f"รายการที่ {idx} ({product.sku}): ยอดตรวจนับจริงต้องไม่ติดลบ",
                     )
+                validate_qty_precision(
+                    item.counted_quantity,
+                    eff_decimals,
+                    product.sku,
+                    f"รายการที่ {idx} ยอดตรวจนับจริง",
+                )
                 delta = round(item.counted_quantity - balance.quantity, 4)
             else:
+                validate_qty_precision(
+                    item.quantity,
+                    eff_decimals,
+                    product.sku,
+                    f"รายการที่ {idx} จำนวนปรับปรุง",
+                )
                 delta = round(item.quantity, 4)
 
             if abs(delta) < 1e-6:

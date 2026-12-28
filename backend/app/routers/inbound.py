@@ -32,7 +32,12 @@ from app.schemas.api_schemas import (
     InboundStagingLocationRead,
     StockTransactionCreate,
 )
-from app.services.stock_service import create_stock_transaction, normalize_lot
+from app.services.stock_service import (
+    create_stock_transaction,
+    get_effective_qty_decimals,
+    normalize_lot,
+    validate_qty_precision,
+)
 
 router = APIRouter(tags=["Inbound Receiving"])
 
@@ -143,6 +148,12 @@ def _build_order_detail(
                 product_nickname=p.nickname if p else None,
                 item_type=p.item_type if p else order.receive_type,
                 unit=p.unit if p else "PCS",
+                qty_decimals=p.qty_decimals if p else None,
+                effective_qty_decimals=get_effective_qty_decimals(
+                    p.item_type if p else order.receive_type,
+                    p.unit if p else "PCS",
+                    p.qty_decimals if p else None,
+                ),
                 barcode=p.barcode if p else None,
                 track_lot_expiry=bool(p.track_lot_expiry) if p else False,
                 units_per_box=p.units_per_box if p else None,
@@ -609,6 +620,15 @@ def create_inbound_order(
                 status_code=400,
                 detail=f"รายการที่ {idx} ({product.sku}): ไม่ใช่สินค้าในหมวด {disp_type}",
             )
+        eff_decimals = get_effective_qty_decimals(
+            product.item_type, product.unit, product.qty_decimals
+        )
+        validate_qty_precision(
+            ln.ordered_qty,
+            eff_decimals,
+            product.sku,
+            f"รายการที่ {idx} จำนวนตามเอกสาร",
+        )
         if smode == "NEW_PO" and ln.unit_price <= 0:
             raise HTTPException(
                 status_code=400,
@@ -733,6 +753,13 @@ def confirm_inbound_receive(
     product = session.get(Product, line.product_id)
     if not product:
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลสินค้าในระบบ")
+
+    eff_decimals = get_effective_qty_decimals(
+        product.item_type, product.unit, product.qty_decimals
+    )
+    validate_qty_precision(
+        payload.quantity, eff_decimals, product.sku, "จำนวนที่ตรวจรับ"
+    )
 
     raw_lot = (
         line.production_lot_no

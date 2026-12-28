@@ -56,7 +56,8 @@ export const AppLayout: React.FC = () => {
     allowedNonHome
   );
 
-  const topMenus = rankedMenus.slice(0, TOP_SIDEBAR_COUNT);
+  const pinnedCount = rankedMenus.filter((m) => m.pinned).length;
+  const topMenus = rankedMenus.slice(0, Math.max(TOP_SIDEBAR_COUNT, pinnedCount));
   const pinnedInTop = topMenus.filter((m) => m.pinned);
   const hasPinnedInTop = pinnedInTop.length > 0;
   const hiddenCount = Math.max(0, rankedMenus.length - topMenus.length);

@@ -6,8 +6,89 @@ export function formatCurrency(value: number): string {
   }).format(value);
 }
 
-export function formatNumber(value: number): string {
-  return new Intl.NumberFormat('th-TH', { maximumFractionDigits: 2 }).format(value);
+export function formatUnitPrice(value: number): string {
+  return new Intl.NumberFormat('th-TH', {
+    style: 'currency',
+    currency: 'THB',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  }).format(value);
+}
+
+export function formatNumber(value: number, maxDecimals = 4): string {
+  return new Intl.NumberFormat('th-TH', {
+    maximumFractionDigits: maxDecimals,
+  }).format(value);
+}
+
+const WEIGHT_VOLUME_UNITS_UPPER = new Set([
+  'KG',
+  'G',
+  'MG',
+  'L',
+  'ML',
+  'CC',
+  'กก.',
+  'กก',
+  'ก.ก.',
+  'ก.ก',
+  'กรัม',
+  'ลิตร',
+  'มล.',
+  'มล',
+]);
+
+export function getEffectiveQtyDecimals(
+  product?: {
+    item_type?: string | null;
+    unit?: string | null;
+    qty_decimals?: number | null;
+    effective_qty_decimals?: number | null;
+  } | null
+): number {
+  if (!product) return 0;
+  if (product.qty_decimals !== null && product.qty_decimals !== undefined) {
+    return Math.max(0, Math.min(4, Math.trunc(product.qty_decimals)));
+  }
+  const itype = (product.item_type || '').trim().toUpperCase();
+  if (itype === 'RM' || itype === 'BULK') return 4;
+  if (itype === 'SEMI') {
+    const unitNorm = (product.unit || '').trim().toUpperCase();
+    if (WEIGHT_VOLUME_UNITS_UPPER.has(unitNorm)) return 4;
+  }
+  if (
+    typeof product.effective_qty_decimals === 'number' &&
+    Number.isFinite(product.effective_qty_decimals)
+  ) {
+    return Math.max(0, Math.min(4, Math.trunc(product.effective_qty_decimals)));
+  }
+  return 0;
+}
+
+export function qtyStepForDecimals(decimals: number): string {
+  const clamped = Math.max(0, Math.min(4, Math.trunc(decimals)));
+  if (clamped === 0) return '1';
+  return (1 / Math.pow(10, clamped)).toFixed(clamped);
+}
+
+export function isValidQtyDecimals(value: number, decimals: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  const clamped = Math.max(0, Math.min(4, Math.trunc(decimals)));
+  const rounded = Number(value.toFixed(clamped));
+  return Math.abs(value - rounded) < 1e-7;
+}
+
+export function formatQtyPrecisionError(
+  value: number,
+  decimals: number,
+  label = 'จำนวน'
+): string {
+  const clamped = Math.max(0, Math.min(4, Math.trunc(decimals)));
+  const valText = value.toFixed(6).replace(/0+$/, '').replace(/\.$/, '') || '0';
+  if (clamped === 0) {
+    return `${label}ต้องเป็นจำนวนเต็ม (ทศนิยม 0 ตำแหน่ง) แต่ได้รับ ${valText}`;
+  }
+  return `${label}รองรับทศนิยมได้ไม่เกิน ${clamped} ตำแหน่ง (ได้รับ ${valText})`;
 }
 
 export function formatPackBreakdown(

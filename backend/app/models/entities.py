@@ -23,6 +23,7 @@ class User(SQLModel, table=True):
     )  # "APPROVED" | "PENDING" | "REJECTED"
     is_active: bool = Field(default=True)
     token_version: int = Field(default=1)
+    ui_preferences: Optional[str] = Field(default=None)
     created_at: datetime = Field(default_factory=utc_now)
 
 
@@ -133,6 +134,7 @@ class Product(SQLModel, table=True):
     pallet_unit_name: str = Field(default="เลท", max_length=32)
     image_url: Optional[str] = Field(default=None, max_length=255)
     unit: str = Field(default="ชิ้น", max_length=32)
+    qty_decimals: Optional[int] = Field(default=None)
     cost_price: float = Field(default=0.0)
     selling_price: float = Field(default=0.0)
     min_stock_level: int = Field(default=0)

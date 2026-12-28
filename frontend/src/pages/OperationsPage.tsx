@@ -22,7 +22,13 @@ import type {
   Supplier,
   TransactionType,
 } from '../types';
-import { formatDate, formatNumber, formatPackBreakdown } from '../utils/format';
+import {
+  formatDate,
+  formatNumber,
+  formatPackBreakdown,
+  getEffectiveQtyDecimals,
+  qtyStepForDecimals,
+} from '../utils/format';
 
 interface DraftLine {
   key: string;
@@ -1061,6 +1067,13 @@ export const OperationsPage: React.FC<{ mode?: OperationMode }> = ({
                           <input
                             type="number"
                             min="0"
+                            step={
+                              selectedProduct
+                                ? qtyStepForDecimals(
+                                    getEffectiveQtyDecimals(selectedProduct)
+                                  )
+                                : 'any'
+                            }
                             value={line.counted_quantity}
                             onChange={(e) =>
                               updateLine(line.key, {
@@ -1127,12 +1140,19 @@ export const OperationsPage: React.FC<{ mode?: OperationMode }> = ({
                         </label>
                         <input
                           type="number"
-                          min="1"
+                          min="0"
+                          step={
+                            selectedProduct
+                              ? qtyStepForDecimals(
+                                  getEffectiveQtyDecimals(selectedProduct)
+                                )
+                              : 'any'
+                          }
                           required
                           value={line.quantity}
                           onChange={(e) =>
                             updateLine(line.key, {
-                              quantity: Math.max(1, Number(e.target.value)),
+                              quantity: Math.max(0, Number(e.target.value)),
                               calc_note: null,
                             })
                           }

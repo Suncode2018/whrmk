@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { useAuth } from './AuthContext';
 
 export type Theme = 'light' | 'dark' | 'blue';
 
@@ -17,6 +18,9 @@ const ThemeContext = createContext<ThemeContextValue>({
 const CYCLE_ORDER: Theme[] = ['light', 'blue', 'dark'];
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, updateUiPreferences } = useAuth();
+  const syncedThemeUserIdRef = useRef<number | null>(null);
+
   const [theme, setThemeState] = useState<Theme>(() => {
     const saved = localStorage.getItem('whrmk_theme');
     if (saved === 'dark' || saved === 'blue') return saved;
@@ -30,9 +34,36 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     localStorage.setItem('whrmk_theme', theme);
   }, [theme]);
 
-  const setTheme = (next: Theme) => setThemeState(next);
-  const toggleTheme = () =>
-    setThemeState((prev) => CYCLE_ORDER[(CYCLE_ORDER.indexOf(prev) + 1) % CYCLE_ORDER.length]);
+  useEffect(() => {
+    if (!user) {
+      syncedThemeUserIdRef.current = null;
+      return;
+    }
+    if (syncedThemeUserIdRef.current === user.id) return;
+    syncedThemeUserIdRef.current = user.id;
+
+    const serverTheme = user.ui_preferences?.theme;
+    if (serverTheme === 'light' || serverTheme === 'blue' || serverTheme === 'dark') {
+      setThemeState(serverTheme);
+    } else {
+      void updateUiPreferences({ theme });
+    }
+  }, [user, theme, updateUiPreferences]);
+
+  const setTheme = (next: Theme) => {
+    setThemeState(next);
+    if (user) {
+      void updateUiPreferences({ theme: next });
+    }
+  };
+
+  const toggleTheme = () => {
+    const next = CYCLE_ORDER[(CYCLE_ORDER.indexOf(theme) + 1) % CYCLE_ORDER.length];
+    setThemeState(next);
+    if (user) {
+      void updateUiPreferences({ theme: next });
+    }
+  };
 
   return (
     <ThemeContext.Provider value={{ theme, setTheme, toggleTheme }}>

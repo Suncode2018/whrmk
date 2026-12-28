@@ -1,6 +1,13 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { apiFetch, getStoredToken, setStoredToken } from '../api/client';
-import type { MenuKey, PermissionAction, TokenResponse, User } from '../types';
+import { applyServerPinnedMenus, getLocalPinnedOrder } from '../hooks/useFrequentMenus';
+import type {
+  MenuKey,
+  PermissionAction,
+  TokenResponse,
+  User,
+  UserUiPreferences,
+} from '../types';
 
 const MENU_PATH_ORDER: Array<{ key: MenuKey; path: string }> = [
   { key: 'dashboard', path: '/' },
@@ -30,6 +37,7 @@ interface AuthContextValue {
   loginWithGoogle: (idToken: string) => Promise<void>;
   loginWithGoogleDevTest: (email: string) => Promise<void>;
   refreshMe: () => Promise<void>;
+  updateUiPreferences: (patch: Partial<UserUiPreferences>) => Promise<void>;
   logout: () => void;
   isAdmin: boolean;
   can: (menu: MenuKey, action?: PermissionAction) => boolean;
@@ -41,6 +49,66 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const prefQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const prefSeqRef = useRef(0);
+  const hydratedPinsUserIdRef = useRef<number | null>(null);
+
+  const updateUiPreferences = useCallback(async (patch: Partial<UserUiPreferences>) => {
+    const mySeq = ++prefSeqRef.current;
+    setUser((prev) =>
+      prev
+        ? {
+            ...prev,
+            ui_preferences: {
+              ...(prev.ui_preferences || {}),
+              ...patch,
+            },
+          }
+        : prev
+    );
+    const run = async () => {
+      try {
+        const saved = await apiFetch<UserUiPreferences>('/api/auth/me/preferences', {
+          method: 'PUT',
+          body: JSON.stringify(patch),
+        });
+        if (prefSeqRef.current === mySeq) {
+          setUser((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ui_preferences: saved,
+                }
+              : prev
+          );
+        }
+      } catch {
+        // Ignore offline/transient sync errors so UI remains responsive
+      }
+    };
+    const next = prefQueueRef.current.then(run, run);
+    prefQueueRef.current = next;
+    await next;
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      hydratedPinsUserIdRef.current = null;
+      return;
+    }
+    if (hydratedPinsUserIdRef.current === user.id) return;
+    hydratedPinsUserIdRef.current = user.id;
+
+    const serverPins = user.ui_preferences?.pinned_menus;
+    if (Array.isArray(serverPins)) {
+      applyServerPinnedMenus(user.username, serverPins);
+    } else {
+      const localPins = getLocalPinnedOrder(user.username);
+      if (localPins.length > 0) {
+        void updateUiPreferences({ pinned_menus: localPins });
+      }
+    }
+  }, [user, updateUiPreferences]);
 
   useEffect(() => {
     const init = async () => {
@@ -129,6 +197,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loginWithGoogle,
         loginWithGoogleDevTest,
         refreshMe,
+        updateUiPreferences,
         logout,
         isAdmin,
         can,

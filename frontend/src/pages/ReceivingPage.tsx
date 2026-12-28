@@ -40,6 +40,11 @@ import {
   formatDateTime,
   formatNumber,
   formatPackBreakdown,
+  formatQtyPrecisionError,
+  formatUnitPrice,
+  getEffectiveQtyDecimals,
+  isValidQtyDecimals,
+  qtyStepForDecimals,
 } from '../utils/format';
 
 interface DraftLine {
@@ -424,6 +429,14 @@ export const ReceivingPage: React.FC = () => {
       setFeedback({ type: 'err', msg: 'กรุณาระบุจำนวนมากกว่า 0' });
       return;
     }
+    const lineDecimals = getEffectiveQtyDecimals(selectedProduct);
+    if (!isValidQtyDecimals(qty, lineDecimals)) {
+      setFeedback({
+        type: 'err',
+        msg: formatQtyPrecisionError(qty, lineDecimals, `จำนวนของ ${selectedProduct.sku}`),
+      });
+      return;
+    }
     const price = formMode === 'PRODUCTION' ? 0 : Number(linePrice || 0);
     if (formMode === 'NEW_PO' && (!Number.isFinite(price) || price <= 0)) {
       setFeedback({
@@ -546,6 +559,16 @@ export const ReceivingPage: React.FC = () => {
       const qty = Number(rcvQty);
       if (!Number.isFinite(qty) || qty <= 0) {
         throw new Error('กรุณาระบุจำนวนรับครั้งนี้มากกว่า 0');
+      }
+      const rcvDecimals = getEffectiveQtyDecimals(selectedRcvLine);
+      if (!isValidQtyDecimals(qty, rcvDecimals)) {
+        throw new Error(
+          formatQtyPrecisionError(
+            qty,
+            rcvDecimals,
+            `จำนวนรับของ ${selectedRcvLine.sku}`
+          )
+        );
       }
       if (qty > selectedRcvLine.remaining_qty + 1e-6) {
         throw new Error(
@@ -1277,7 +1300,9 @@ export const ReceivingPage: React.FC = () => {
                     <input
                       type="number"
                       min="0"
-                      step="any"
+                      step={qtyStepForDecimals(
+                        selectedProduct ? getEffectiveQtyDecimals(selectedProduct) : 4
+                      )}
                       value={lineQty}
                       onChange={(e) => {
                         setLineQty(e.target.value);
@@ -1297,6 +1322,16 @@ export const ReceivingPage: React.FC = () => {
                       </button>
                     )}
                   </div>
+                  {selectedProduct && (() => {
+                    const dec = getEffectiveQtyDecimals(selectedProduct);
+                    return (
+                      <div className="text-[10px] text-neutral-500 mt-0.5 tabular-nums">
+                        {dec === 0
+                          ? 'จำนวนเต็ม (0 ตำแหน่ง)'
+                          : `ทศนิยมสูงสุด ${dec} ตำแหน่ง`}
+                      </div>
+                    );
+                  })()}
                   {lineCalcNote && (
                     <div className="text-[10px] font-mono text-sky-600 dark:text-sky-400 mt-0.5 truncate">
                       {lineCalcNote}
@@ -1427,7 +1462,7 @@ export const ReceivingPage: React.FC = () => {
                         ) : (
                           <>
                             <td className="owui-table-td text-right text-xs tabular-nums">
-                              {formatCurrency(ln.unit_price)}
+                              {formatUnitPrice(ln.unit_price)}
                             </td>
                             <td className="owui-table-td text-right text-xs tabular-nums font-medium">
                               {formatCurrency(ln.ordered_qty * ln.unit_price)}
@@ -2007,11 +2042,21 @@ export const ReceivingPage: React.FC = () => {
                         type="number"
                         min="0"
                         max={selectedRcvLine.remaining_qty}
-                        step="any"
+                        step={qtyStepForDecimals(getEffectiveQtyDecimals(selectedRcvLine))}
                         value={rcvQty}
                         onChange={(e) => setRcvQty(e.target.value)}
                         className="owui-input tabular-nums text-xs"
                       />
+                      {(() => {
+                        const dec = getEffectiveQtyDecimals(selectedRcvLine);
+                        return (
+                          <div className="text-[10px] text-neutral-500 mt-0.5 tabular-nums">
+                            {dec === 0
+                              ? 'จำนวนเต็ม (0 ตำแหน่ง)'
+                              : `ทศนิยมสูงสุด ${dec} ตำแหน่ง`}
+                          </div>
+                        );
+                      })()}
                       {(() => {
                         const qn = Number(rcvQty || 0);
                         const bd =

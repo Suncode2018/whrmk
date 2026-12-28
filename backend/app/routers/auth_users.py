@@ -1,7 +1,8 @@
+import json
 import logging
 import re
 import secrets
-from typing import Annotated
+from typing import Annotated, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from google.auth.transport import requests as google_requests
@@ -40,10 +41,70 @@ from app.schemas.api_schemas import (
     UserCreate,
     UserPermissionsUpdate,
     UserRead,
+    UserUiPreferences,
+    UserUiPreferencesUpdate,
     UserUpdate,
 )
 
 router = APIRouter(tags=["Auth & Users"])
+
+VALID_THEMES = {"light", "blue", "dark"}
+VALID_PINNABLE_PATHS = {
+    "/receiving",
+    "/putaway",
+    "/production-issue",
+    "/outsource-issue",
+    "/dispatch",
+    "/transfer",
+    "/returns",
+    "/cycle-count",
+    "/summary",
+    "/orders",
+    "/inventory",
+    "/ledger",
+    "/products",
+    "/linked-products",
+    "/warehouses",
+    "/suppliers",
+    "/clients",
+    "/users",
+}
+
+
+def _normalize_pinned_menus(paths: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw in paths:
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip()
+        if cleaned in VALID_PINNABLE_PATHS and cleaned not in seen:
+            seen.add(cleaned)
+            out.append(cleaned)
+    return out
+
+
+def _parse_ui_preferences(raw: Optional[str]) -> UserUiPreferences:
+    if not raw:
+        return UserUiPreferences()
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, ValueError):
+        return UserUiPreferences()
+    if not isinstance(parsed, dict):
+        return UserUiPreferences()
+
+    pinned_raw = parsed.get("pinned_menus")
+    pinned: Optional[list[str]] = (
+        _normalize_pinned_menus(pinned_raw) if isinstance(pinned_raw, list) else None
+    )
+    theme_raw = parsed.get("theme")
+    theme: Optional[str] = None
+    if isinstance(theme_raw, str):
+        t = theme_raw.strip().lower()
+        if t in VALID_THEMES:
+            theme = t
+    return UserUiPreferences(pinned_menus=pinned, theme=theme)
 
 
 def _build_user_read(session: Session, user: User) -> UserRead:
@@ -59,6 +120,7 @@ def _build_user_read(session: Session, user: User) -> UserRead:
         is_active=user.is_active,
         created_at=user.created_at,
         permissions=perms,
+        ui_preferences=_parse_ui_preferences(user.ui_preferences),
     )
 
 
@@ -425,6 +487,41 @@ def get_me(
     session: Annotated[Session, Depends(get_session)],
 ) -> UserRead:
     return _build_user_read(session, current_user)
+
+
+@router.put("/api/auth/me/preferences", response_model=UserUiPreferences)
+def update_my_preferences(
+    payload: UserUiPreferencesUpdate,
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(get_session)],
+) -> UserUiPreferences:
+    existing = _parse_ui_preferences(current_user.ui_preferences)
+    data: dict[str, object] = {
+        "pinned_menus": existing.pinned_menus,
+        "theme": existing.theme,
+    }
+    if "pinned_menus" in payload.model_fields_set:
+        if payload.pinned_menus is None:
+            data["pinned_menus"] = None
+        else:
+            data["pinned_menus"] = _normalize_pinned_menus(payload.pinned_menus)
+    if "theme" in payload.model_fields_set:
+        if payload.theme is None:
+            data["theme"] = None
+        else:
+            t = payload.theme.strip().lower()
+            if t not in VALID_THEMES:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="ธีมที่เลือกไม่ถูกต้อง (ต้องเป็น light, blue หรือ dark)",
+                )
+            data["theme"] = t
+
+    current_user.ui_preferences = json.dumps(data, ensure_ascii=False)
+    session.add(current_user)
+    session.commit()
+    session.refresh(current_user)
+    return _parse_ui_preferences(current_user.ui_preferences)
 
 
 @router.get("/api/users", response_model=list[UserRead])

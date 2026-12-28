@@ -64,7 +64,7 @@ export function filterHistoryItems(
 }
 
 export function useSearchHistory(
-  scope: 'products' | 'inventory',
+  scope: 'products' | 'inventory' | 'suppliers',
   username?: string | null
 ) {
   const storageKey = useMemo(

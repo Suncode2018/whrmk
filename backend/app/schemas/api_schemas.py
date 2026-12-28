@@ -24,6 +24,16 @@ class MenuDefinitionRead(BaseModel):
     admin_only: bool
 
 
+class UserUiPreferences(BaseModel):
+    pinned_menus: Optional[list[str]] = None
+    theme: Optional[str] = None
+
+
+class UserUiPreferencesUpdate(BaseModel):
+    pinned_menus: Optional[list[str]] = Field(default=None, max_length=30)
+    theme: Optional[str] = Field(default=None, max_length=16)
+
+
 class UserRead(BaseModel):
     id: int
     username: str
@@ -34,6 +44,7 @@ class UserRead(BaseModel):
     is_active: bool
     created_at: datetime
     permissions: dict[str, MenuPermissionFlags] = Field(default_factory=dict)
+    ui_preferences: UserUiPreferences = Field(default_factory=UserUiPreferences)
 
 
 class TokenResponse(BaseModel):
@@ -139,7 +150,7 @@ class LocationRead(BaseModel):
 
 # --- Suppliers & Categories ---
 class SupplierCreate(BaseModel):
-    code: str = Field(min_length=1, max_length=32)
+    code: Optional[str] = Field(default=None, max_length=32)
     legacy_code: Optional[str] = Field(default=None, max_length=64)
     name: str = Field(min_length=1, max_length=150)
     contact_name: Optional[str] = Field(default=None, max_length=120)
@@ -170,6 +181,14 @@ class SupplierRead(BaseModel):
     email: Optional[str]
     address: Optional[str]
     is_active: bool
+    product_count: int = 0
+    inbound_count: int = 0
+
+
+class NextSupplierCodeRead(BaseModel):
+    prefix: str
+    next_seq: int
+    code: str
 
 
 class CategoryCreate(BaseModel):
@@ -227,7 +246,7 @@ class ClientRead(BaseModel):
 
 # --- Products ---
 class ProductCreate(BaseModel):
-    sku: str = Field(min_length=1, max_length=64)
+    sku: Optional[str] = Field(default=None, max_length=64)
     alt_codes: Optional[str] = Field(default=None, max_length=255)
     barcode: Optional[str] = Field(default=None, max_length=100)
     name: str = Field(min_length=1, max_length=200)
@@ -250,6 +269,7 @@ class ProductCreate(BaseModel):
     pallet_unit_name: str = Field(default="เลท", min_length=1, max_length=32)
     image_url: Optional[str] = Field(default=None, max_length=255)
     unit: str = Field(default="ชิ้น", min_length=1, max_length=32)
+    qty_decimals: Optional[int] = Field(default=None, ge=0, le=4)
     cost_price: float = Field(default=0.0, ge=0.0, le=100_000_000.0)
     selling_price: float = Field(default=0.0, ge=0.0, le=100_000_000.0)
     min_stock_level: int = Field(default=0, ge=0, le=1_000_000)
@@ -281,6 +301,7 @@ class ProductUpdate(BaseModel):
     pallet_unit_name: Optional[str] = Field(default=None, min_length=1, max_length=32)
     image_url: Optional[str] = Field(default=None, max_length=255)
     unit: Optional[str] = Field(default=None, min_length=1, max_length=32)
+    qty_decimals: Optional[int] = Field(default=None, ge=0, le=4)
     cost_price: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
     selling_price: Optional[float] = Field(default=None, ge=0.0, le=100_000_000.0)
     min_stock_level: Optional[int] = Field(default=None, ge=0, le=1_000_000)
@@ -320,6 +341,8 @@ class ProductRead(BaseModel):
     thumb_url: Optional[str] = None
     image_count: int = 0
     unit: str
+    qty_decimals: Optional[int] = None
+    effective_qty_decimals: int = 0
     cost_price: float
     selling_price: float
     min_stock_level: int
@@ -332,6 +355,13 @@ class ProductRead(BaseModel):
     component_type_counts: dict[str, int] = Field(default_factory=dict)
     used_in_fg_skus: list[str] = Field(default_factory=list)
     active_lot_count: int = 0
+
+
+class NextSkuRead(BaseModel):
+    item_type: str
+    prefix: str
+    next_seq: int
+    sku: str
 
 
 class ProductTreeChildRead(BaseModel):
@@ -729,6 +759,8 @@ class InboundOrderLineRead(BaseModel):
     product_nickname: Optional[str] = None
     item_type: str
     unit: str
+    qty_decimals: Optional[int] = None
+    effective_qty_decimals: int = 0
     barcode: Optional[str] = None
     track_lot_expiry: bool = False
     units_per_box: Optional[int] = None
