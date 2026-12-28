@@ -101,6 +101,14 @@ def normalize_lot(lot: Optional[str]) -> str:
     return cleaned if cleaned else "-"
 
 
+def is_damage_location(loc: Optional[Location]) -> bool:
+    if not loc:
+        return False
+    zone_u = (loc.zone or "").strip().upper()
+    bin_u = (loc.bin_code or "").strip().upper()
+    return zone_u == "DAMAGE" or "-DMG-" in bin_u or bin_u.endswith("-DMG")
+
+
 def generate_doc_no(session: Session, tx_type: str) -> str:
     prefix = PREFIX_MAP.get(tx_type, "DOC")
     ym = datetime.now(timezone.utc).strftime("%Y%m")
@@ -208,6 +216,7 @@ def create_stock_transaction(
     session.flush()
 
     now = datetime.now(timezone.utc)
+    removed_damage_bins: list[str] = []
 
     for idx, item in enumerate(payload.items, start=1):
         product = session.get(Product, item.product_id)
@@ -297,6 +306,23 @@ def create_stock_transaction(
             validate_qty_precision(
                 item.quantity, eff_decimals, product.sku, f"รายการที่ {idx} จำนวนเบิกออก"
             )
+            src_loc = session.get(Location, item.from_location_id)
+            if is_damage_location(src_loc):
+                if current_user.role != "admin":
+                    log_security_event(
+                        "DAMAGE_REMOVE_DENIED",
+                        actor=current_user.username,
+                        client_ip=client_ip,
+                        target=src_loc.bin_code,  # type: ignore[union-attr]
+                        detail=f"tx=OUTBOUND sku={product.sku} qty={item.quantity}",
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=f"ตำแหน่งสินค้าชำรุด ({src_loc.bin_code}) อนุญาตให้นำออกได้เฉพาะผู้ดูแลระบบ (Admin) เท่านั้น",  # type: ignore[union-attr]
+                    )
+                removed_damage_bins.append(
+                    f"{src_loc.bin_code}:{product.sku}:{item.quantity}"  # type: ignore[union-attr]
+                )
             balance = _select_balance(
                 session,
                 product.id,  # type: ignore[arg-type]
@@ -357,6 +383,23 @@ def create_stock_transaction(
             validate_qty_precision(
                 item.quantity, eff_decimals, product.sku, f"รายการที่ {idx} จำนวนโอนย้าย"
             )
+            src_loc = session.get(Location, item.from_location_id)
+            if is_damage_location(src_loc):
+                if current_user.role != "admin":
+                    log_security_event(
+                        "DAMAGE_REMOVE_DENIED",
+                        actor=current_user.username,
+                        client_ip=client_ip,
+                        target=src_loc.bin_code,  # type: ignore[union-attr]
+                        detail=f"tx=TRANSFER sku={product.sku} qty={item.quantity}",
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=f"ห้ามโอนย้ายสินค้าออกจากโซนชำรุด ({src_loc.bin_code}) — อนุญาตเฉพาะผู้ดูแลระบบ (Admin) เท่านั้น",  # type: ignore[union-attr]
+                    )
+                removed_damage_bins.append(
+                    f"{src_loc.bin_code}:{product.sku}:{item.quantity}"  # type: ignore[union-attr]
+                )
             src_balance = _select_balance(
                 session,
                 product.id,  # type: ignore[arg-type]
@@ -492,6 +535,14 @@ def create_stock_transaction(
             target=tx.doc_no,
             detail=f"items={len(payload.items)}",
         )
+    if removed_damage_bins:
+        log_security_event(
+            "DAMAGE_STOCK_REMOVED",
+            actor=current_user.username,
+            client_ip=client_ip,
+            target=tx.doc_no,
+            detail=";".join(removed_damage_bins)[:300],
+        )
     return format_transaction_read(session, tx)
 
 
@@ -583,10 +634,13 @@ def suggest_fefo_picks(
 
     rows = session.exec(stmt).all()
 
-    # Safety guard: never auto-suggest expired lots for picking
+    # Safety guard: never auto-suggest expired lots or DAMAGE locations for picking
     today = date.today()
     pickable_rows = [
-        r for r in rows if r[0].expiry_date is None or r[0].expiry_date >= today
+        r
+        for r in rows
+        if (r[0].expiry_date is None or r[0].expiry_date >= today)
+        and not is_damage_location(r[1])
     ]
 
     # Sort FEFO: items with expiry_date first (earliest expiry first), then MFG/received date

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 import {
@@ -10,10 +10,13 @@ import {
   Plus,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { Modal } from '../components/Modal';
+import { SearchHistoryDropdown } from '../components/SearchHistoryDropdown';
 import { useAuth } from '../context/AuthContext';
+import { filterHistoryItems, useSearchHistory } from '../hooks/useSearchHistory';
 import type {
   Client,
   OrderPriority,
@@ -68,7 +71,7 @@ const formatUomHint = (qty: number, unitsPerBox: number | null, boxesPerCarton: 
 };
 
 export const OrdersPage: React.FC = () => {
-  const { isAdmin, can } = useAuth();
+  const { user, isAdmin, can } = useAuth();
   const canCreate = can('orders', 'create');
   const canUpdate = can('orders', 'update');
   const qc = useQueryClient();
@@ -76,9 +79,52 @@ export const OrdersPage: React.FC = () => {
 
   const [viewMode, setViewMode] = useState<'table' | 'pipeline'>('table');
   const [q, setQ] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
   const [clientFilter, setClientFilter] = useState<string>(searchParams.get('client_id') || 'ALL');
   const [priorityFilter, setPriorityFilter] = useState<string>(searchParams.get('priority') || 'ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyHighlight, setHistoryHighlight] = useState(-1);
+  const searchHistory = useSearchHistory('orders', user?.username);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQ(q), 250);
+    return () => window.clearTimeout(timer);
+  }, [q]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const active = document.activeElement as HTMLElement | null;
+      const tag = active?.tagName;
+      if (
+        e.key === '/' &&
+        tag !== 'INPUT' &&
+        tag !== 'TEXTAREA' &&
+        tag !== 'SELECT' &&
+        !active?.isContentEditable
+      ) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setHistoryOpen(false);
+        setHistoryHighlight(-1);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [historyOpen]);
 
   // Detail & Milestone Modal
   const [selectedOrder, setSelectedOrder] = useState<ProductionOrder | null>(null);
@@ -115,16 +161,30 @@ export const OrdersPage: React.FC = () => {
   });
 
   const { data: orders = [], isLoading } = useQuery<ProductionOrder[]>({
-    queryKey: ['orders', q, clientFilter, priorityFilter, stageFilter],
+    queryKey: ['orders', debouncedQ, clientFilter, priorityFilter, stageFilter],
     queryFn: () => {
       const params = new URLSearchParams();
-      if (q.trim()) params.set('q', q.trim());
+      if (debouncedQ.trim()) params.set('q', debouncedQ.trim());
       if (clientFilter !== 'ALL') params.set('client_id', clientFilter);
       if (priorityFilter !== 'ALL') params.set('priority', priorityFilter);
       if (stageFilter !== 'ALL') params.set('stage', stageFilter);
       return apiFetch<ProductionOrder[]>(`/api/orders?${params.toString()}`);
     },
   });
+
+  useEffect(() => {
+    const trimmed = debouncedQ.trim();
+    if (trimmed.length < 2 || isLoading || orders.length === 0) return;
+    const timer = window.setTimeout(() => {
+      searchHistory.recordSearch(trimmed, orders.length);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [debouncedQ, isLoading, orders.length, searchHistory.recordSearch]);
+
+  const filteredHistory = useMemo(
+    () => filterHistoryItems(searchHistory.items, q),
+    [searchHistory.items, q]
+  );
 
   const openOrderDetail = (order: ProductionOrder) => {
     setSelectedOrder(order);
@@ -326,14 +386,89 @@ export const OrdersPage: React.FC = () => {
 
       {/* Filters */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-        <div className="relative md:col-span-5">
-          <Search className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400" />
+        <div ref={searchBoxRef} className="relative md:col-span-5">
+          <Search className="w-4 h-4 absolute left-4 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
           <input
+            ref={searchInputRef}
             type="text"
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onFocus={() => setHistoryOpen(true)}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setHistoryOpen(true);
+              setHistoryHighlight(-1);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' && filteredHistory.length > 0) {
+                e.preventDefault();
+                setHistoryOpen(true);
+                setHistoryHighlight((idx) => (idx + 1) % filteredHistory.length);
+              } else if (e.key === 'ArrowUp' && filteredHistory.length > 0) {
+                e.preventDefault();
+                setHistoryOpen(true);
+                setHistoryHighlight((idx) =>
+                  idx <= 0 ? filteredHistory.length - 1 : idx - 1
+                );
+              } else if (e.key === 'Escape') {
+                setHistoryOpen(false);
+                setHistoryHighlight(-1);
+              } else if (e.key === 'Enter') {
+                if (
+                  historyOpen &&
+                  historyHighlight >= 0 &&
+                  filteredHistory[historyHighlight]
+                ) {
+                  e.preventDefault();
+                  const chosen = filteredHistory[historyHighlight].query;
+                  setQ(chosen);
+                  setDebouncedQ(chosen);
+                  searchHistory.recordSearch(chosen);
+                  setHistoryOpen(false);
+                  setHistoryHighlight(-1);
+                } else {
+                  setDebouncedQ(q);
+                  if (q.trim().length >= 2 && orders.length > 0) {
+                    searchHistory.recordSearch(q.trim(), orders.length);
+                  }
+                  setHistoryOpen(false);
+                  setHistoryHighlight(-1);
+                }
+              }
+            }}
             placeholder="ค้นหาเลขที่ใบงาน, PO, สเปกบรรจุ, โรงงานบรรจุ..."
-            className="owui-pill-input pl-11"
+            className="owui-pill-input pl-11 pr-9"
+          />
+          {q && (
+            <button
+              type="button"
+              aria-label="ล้างคำค้นหา"
+              onClick={() => {
+                setQ('');
+                setDebouncedQ('');
+                setHistoryHighlight(-1);
+                searchInputRef.current?.focus();
+              }}
+              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <SearchHistoryDropdown
+            open={historyOpen}
+            items={searchHistory.items}
+            currentQuery={q}
+            highlightIndex={historyHighlight}
+            onHighlight={setHistoryHighlight}
+            onSelect={(chosen) => {
+              setQ(chosen);
+              setDebouncedQ(chosen);
+              searchHistory.recordSearch(chosen);
+              setHistoryOpen(false);
+              setHistoryHighlight(-1);
+            }}
+            onTogglePin={searchHistory.togglePin}
+            onRemove={searchHistory.removeItem}
+            onClear={searchHistory.clearHistory}
           />
         </div>
         <select

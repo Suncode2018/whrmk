@@ -36,6 +36,7 @@ from app.schemas.api_schemas import (
     LoginRequest,
     MenuDefinitionRead,
     MenuPermissionFlags,
+    SearchHistoryEntry,
     TokenResponse,
     UserApproveRequest,
     UserCreate,
@@ -69,6 +70,96 @@ VALID_PINNABLE_PATHS = {
     "/clients",
     "/users",
 }
+
+VALID_SEARCH_SCOPES = {
+    "products",
+    "inventory",
+    "suppliers",
+    "clients",
+    "receiving",
+    "ledger",
+    "orders",
+}
+MAX_SEARCH_HISTORY_ITEMS = 12
+
+
+def _normalize_search_history_list(entries: list[object]) -> list[dict[str, object]]:
+    by_key: dict[str, dict[str, object]] = {}
+    for item in entries:
+        if isinstance(item, SearchHistoryEntry):
+            raw_q = item.query
+            res_cnt = item.resultCount
+            pinned = bool(item.pinned)
+            ts = int(item.lastUsedAt)
+        elif isinstance(item, dict):
+            raw_q_obj = item.get("query")
+            if not isinstance(raw_q_obj, str):
+                continue
+            raw_q = raw_q_obj
+            rc_obj = item.get("resultCount")
+            res_cnt = (
+                int(rc_obj)
+                if isinstance(rc_obj, (int, float)) and not isinstance(rc_obj, bool) and rc_obj >= 0
+                else None
+            )
+            pinned = bool(item.get("pinned", False))
+            ts_obj = item.get("lastUsedAt")
+            if not isinstance(ts_obj, (int, float)) or isinstance(ts_obj, bool) or ts_obj < 0:
+                continue
+            ts = int(ts_obj)
+        else:
+            continue
+
+        cleaned = raw_q.strip()[:120]
+        if len(cleaned) < 2:
+            continue
+        low = cleaned.lower()
+        existing = by_key.get(low)
+        if existing is None:
+            entry_dict: dict[str, object] = {
+                "query": cleaned,
+                "pinned": pinned,
+                "lastUsedAt": ts,
+            }
+            if res_cnt is not None:
+                entry_dict["resultCount"] = res_cnt
+            by_key[low] = entry_dict
+        else:
+            prev_ts = int(existing["lastUsedAt"])  # type: ignore[arg-type]
+            prev_pinned = bool(existing["pinned"])
+            if ts >= prev_ts:
+                existing["query"] = cleaned
+                existing["lastUsedAt"] = ts
+                if res_cnt is not None:
+                    existing["resultCount"] = res_cnt
+            existing["pinned"] = prev_pinned or pinned
+
+    items = list(by_key.values())
+    pinned_items = sorted(
+        [x for x in items if x["pinned"]],
+        key=lambda x: int(x["lastUsedAt"]),  # type: ignore[arg-type]
+        reverse=True,
+    )
+    unpinned_items = sorted(
+        [x for x in items if not x["pinned"]],
+        key=lambda x: int(x["lastUsedAt"]),  # type: ignore[arg-type]
+        reverse=True,
+    )
+    return (pinned_items + unpinned_items)[:MAX_SEARCH_HISTORY_ITEMS]
+
+
+def _parse_search_history(raw: object) -> Optional[dict[str, list[SearchHistoryEntry]]]:
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, list[SearchHistoryEntry]] = {}
+    for scope, val in raw.items():
+        if not isinstance(scope, str) or scope not in VALID_SEARCH_SCOPES:
+            continue
+        if not isinstance(val, list):
+            continue
+        norm = _normalize_search_history_list(val)
+        out[scope] = [SearchHistoryEntry(**d) for d in norm]
+    return out
 
 
 def _normalize_pinned_menus(paths: list[str]) -> list[str]:
@@ -104,7 +195,11 @@ def _parse_ui_preferences(raw: Optional[str]) -> UserUiPreferences:
         t = theme_raw.strip().lower()
         if t in VALID_THEMES:
             theme = t
-    return UserUiPreferences(pinned_menus=pinned, theme=theme)
+    return UserUiPreferences(
+        pinned_menus=pinned,
+        theme=theme,
+        search_history=_parse_search_history(parsed.get("search_history")),
+    )
 
 
 def _build_user_read(session: Session, user: User) -> UserRead:
@@ -496,9 +591,16 @@ def update_my_preferences(
     session: Annotated[Session, Depends(get_session)],
 ) -> UserUiPreferences:
     existing = _parse_ui_preferences(current_user.ui_preferences)
+    existing_sh_dict: Optional[dict[str, list[dict[str, object]]]] = None
+    if existing.search_history is not None:
+        existing_sh_dict = {
+            scope: [e.model_dump(exclude_none=True) for e in entries]
+            for scope, entries in existing.search_history.items()
+        }
     data: dict[str, object] = {
         "pinned_menus": existing.pinned_menus,
         "theme": existing.theme,
+        "search_history": existing_sh_dict,
     }
     if "pinned_menus" in payload.model_fields_set:
         if payload.pinned_menus is None:
@@ -516,6 +618,16 @@ def update_my_preferences(
                     detail="ธีมที่เลือกไม่ถูกต้อง (ต้องเป็น light, blue หรือ dark)",
                 )
             data["theme"] = t
+    if "search_history" in payload.model_fields_set:
+        if payload.search_history is None:
+            data["search_history"] = None
+        else:
+            merged: dict[str, list[dict[str, object]]] = dict(existing_sh_dict or {})
+            for scope, entries in payload.search_history.items():
+                if scope not in VALID_SEARCH_SCOPES:
+                    continue
+                merged[scope] = _normalize_search_history_list(list(entries))
+            data["search_history"] = merged
 
     current_user.ui_preferences = json.dumps(data, ensure_ascii=False)
     session.add(current_user)

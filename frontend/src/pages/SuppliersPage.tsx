@@ -117,11 +117,13 @@ export const SuppliersPage: React.FC = () => {
   });
 
   useEffect(() => {
-    if (debouncedQ.trim().length >= 2 && suppliers.length > 0 && !isLoading) {
-      searchHistory.recordSearch(debouncedQ.trim(), suppliers.length);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedQ, suppliers.length, isLoading]);
+    const trimmed = debouncedQ.trim();
+    if (trimmed.length < 2 || isLoading || suppliers.length === 0) return;
+    const timer = window.setTimeout(() => {
+      searchHistory.recordSearch(trimmed, suppliers.length);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [debouncedQ, isLoading, suppliers.length, searchHistory.recordSearch]);
 
   const filteredHistory = useMemo(
     () => filterHistoryItems(searchHistory.items, q),
@@ -331,14 +333,16 @@ export const SuppliersPage: React.FC = () => {
                   const chosen = filteredHistory[historyHighlight].query;
                   setQ(chosen);
                   setDebouncedQ(chosen);
+                  searchHistory.recordSearch(chosen);
                   setHistoryOpen(false);
                   setHistoryHighlight(-1);
                 } else {
                   setDebouncedQ(q);
-                  if (q.trim().length >= 2) {
-                    searchHistory.recordSearch(q.trim());
+                  if (q.trim().length >= 2 && suppliers.length > 0) {
+                    searchHistory.recordSearch(q.trim(), suppliers.length);
                   }
                   setHistoryOpen(false);
+                  setHistoryHighlight(-1);
                 }
               }
             }}
@@ -360,14 +364,15 @@ export const SuppliersPage: React.FC = () => {
             </button>
           )}
           <SearchHistoryDropdown
-            open={historyOpen && filteredHistory.length > 0}
-            items={filteredHistory}
+            open={historyOpen}
+            items={searchHistory.items}
             currentQuery={q}
             highlightIndex={historyHighlight}
             onHighlight={setHistoryHighlight}
             onSelect={(val) => {
               setQ(val);
               setDebouncedQ(val);
+              searchHistory.recordSearch(val);
               setHistoryOpen(false);
               setHistoryHighlight(-1);
             }}

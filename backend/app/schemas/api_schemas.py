@@ -24,14 +24,23 @@ class MenuDefinitionRead(BaseModel):
     admin_only: bool
 
 
+class SearchHistoryEntry(BaseModel):
+    query: str = Field(min_length=2, max_length=120)
+    resultCount: Optional[int] = Field(default=None, ge=0)
+    pinned: bool = False
+    lastUsedAt: int = Field(ge=0)
+
+
 class UserUiPreferences(BaseModel):
     pinned_menus: Optional[list[str]] = None
     theme: Optional[str] = None
+    search_history: Optional[dict[str, list[SearchHistoryEntry]]] = None
 
 
 class UserUiPreferencesUpdate(BaseModel):
     pinned_menus: Optional[list[str]] = Field(default=None, max_length=30)
     theme: Optional[str] = Field(default=None, max_length=16)
+    search_history: Optional[dict[str, list[SearchHistoryEntry]]] = None
 
 
 class UserRead(BaseModel):
@@ -210,7 +219,7 @@ class CategoryRead(BaseModel):
 
 # --- Clients / Brands ---
 class ClientCreate(BaseModel):
-    code: str = Field(min_length=1, max_length=32)
+    code: Optional[str] = Field(default=None, max_length=32)
     name: str = Field(min_length=1, max_length=150)
     contact_name: Optional[str] = Field(default=None, max_length=120)
     phone: Optional[str] = Field(default=None, max_length=50)
@@ -242,6 +251,12 @@ class ClientRead(BaseModel):
     fg_units: float = 0.0
     active_order_count: int = 0
     created_at: datetime
+
+
+class NextClientCodeRead(BaseModel):
+    prefix: str
+    next_seq: int
+    code: str
 
 
 # --- Products ---

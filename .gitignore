@@ -13,3 +13,11 @@ frontend/dist/
 *.tsbuildinfo
 .env
 .env.local
+
+# Local-only business data & exports
+work/
+exports/
+*.xlsx
+*.xls
+*.csv
+local-*.md

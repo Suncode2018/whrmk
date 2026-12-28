@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
@@ -23,7 +23,9 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { Modal } from '../components/Modal';
+import { SearchHistoryDropdown } from '../components/SearchHistoryDropdown';
 import { useAuth } from '../context/AuthContext';
+import { filterHistoryItems, useSearchHistory } from '../hooks/useSearchHistory';
 import type {
   InboundOrderDetail,
   InboundOrderListResponse,
@@ -156,7 +158,7 @@ const round4 = (n: number) => Math.round(n * 10000) / 10000;
 export const ReceivingPage: React.FC = () => {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { can } = useAuth();
+  const { user, can } = useAuth();
   const canCreate = can('receiving', 'create');
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -208,6 +210,23 @@ export const ReceivingPage: React.FC = () => {
   const [dateFrom, setDateFrom] = useState(todayIso());
   const [dateTo, setDateTo] = useState(todayIso());
   const [page, setPage] = useState(1);
+
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const [rcvHistoryOpen, setRcvHistoryOpen] = useState(false);
+  const [rcvHistoryHighlight, setRcvHistoryHighlight] = useState(-1);
+  const searchHistory = useSearchHistory('receiving', user?.username);
+
+  useEffect(() => {
+    if (!rcvHistoryOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setRcvHistoryOpen(false);
+        setRcvHistoryHighlight(-1);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [rcvHistoryOpen]);
 
   // Stage 2 Inspection Modal State
   const [inspectOrderId, setInspectOrderId] = useState<number | null>(null);
@@ -274,6 +293,20 @@ export const ReceivingPage: React.FC = () => {
     queryKey: ['inbound-orders', listQueryUrl],
     queryFn: () => apiFetch<InboundOrderListResponse>(listQueryUrl),
   });
+
+  useEffect(() => {
+    const trimmed = appliedSearch.trim();
+    if (trimmed.length < 2 || listLoading || !listResp || listResp.total === 0) return;
+    const timer = window.setTimeout(() => {
+      searchHistory.recordSearch(trimmed, listResp.total);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [appliedSearch, listLoading, listResp?.total, searchHistory.recordSearch]);
+
+  const filteredRcvHistory = useMemo(
+    () => filterHistoryItems(searchHistory.items, searchInput),
+    [searchHistory.items, searchInput]
+  );
 
   // Stage 2 Order Detail Query
   const {
@@ -1644,14 +1677,84 @@ export const ReceivingPage: React.FC = () => {
                   />
                 </>
               )}
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400" />
+              <div ref={searchBoxRef} className="relative">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
                 <input
                   type="text"
                   value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
+                  onFocus={() => setRcvHistoryOpen(true)}
+                  onChange={(e) => {
+                    setSearchInput(e.target.value);
+                    setRcvHistoryOpen(true);
+                    setRcvHistoryHighlight(-1);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown' && filteredRcvHistory.length > 0) {
+                      e.preventDefault();
+                      setRcvHistoryOpen(true);
+                      setRcvHistoryHighlight(
+                        (idx) => (idx + 1) % filteredRcvHistory.length
+                      );
+                    } else if (e.key === 'ArrowUp' && filteredRcvHistory.length > 0) {
+                      e.preventDefault();
+                      setRcvHistoryOpen(true);
+                      setRcvHistoryHighlight((idx) =>
+                        idx <= 0 ? filteredRcvHistory.length - 1 : idx - 1
+                      );
+                    } else if (e.key === 'Escape') {
+                      setRcvHistoryOpen(false);
+                      setRcvHistoryHighlight(-1);
+                    } else if (
+                      e.key === 'Enter' &&
+                      rcvHistoryOpen &&
+                      rcvHistoryHighlight >= 0 &&
+                      filteredRcvHistory[rcvHistoryHighlight]
+                    ) {
+                      e.preventDefault();
+                      const chosen = filteredRcvHistory[rcvHistoryHighlight].query;
+                      setSearchInput(chosen);
+                      setAppliedSearch(chosen);
+                      setPage(1);
+                      searchHistory.recordSearch(chosen);
+                      setRcvHistoryOpen(false);
+                      setRcvHistoryHighlight(-1);
+                    }
+                  }}
                   placeholder="เลขใบรับ / PO / ผู้ส่ง..."
-                  className="owui-input pl-8 py-1.5 text-xs w-48"
+                  className="owui-input pl-8 pr-7 py-1.5 text-xs w-56"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    aria-label="ล้างคำค้นหา"
+                    onClick={() => {
+                      setSearchInput('');
+                      setAppliedSearch('');
+                      setPage(1);
+                      setRcvHistoryHighlight(-1);
+                    }}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+                <SearchHistoryDropdown
+                  open={rcvHistoryOpen}
+                  items={searchHistory.items}
+                  currentQuery={searchInput}
+                  highlightIndex={rcvHistoryHighlight}
+                  onHighlight={setRcvHistoryHighlight}
+                  onSelect={(chosen) => {
+                    setSearchInput(chosen);
+                    setAppliedSearch(chosen);
+                    setPage(1);
+                    searchHistory.recordSearch(chosen);
+                    setRcvHistoryOpen(false);
+                    setRcvHistoryHighlight(-1);
+                  }}
+                  onTogglePin={searchHistory.togglePin}
+                  onRemove={searchHistory.removeItem}
+                  onClear={searchHistory.clearHistory}
                 />
               </div>
               <select

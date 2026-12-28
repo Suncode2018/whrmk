@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { apiFetch, getStoredToken, setStoredToken } from '../api/client';
 import { applyServerPinnedMenus, getLocalPinnedOrder } from '../hooks/useFrequentMenus';
+import {
+  applyServerSearchHistory,
+  readAllLocalSearchHistory,
+  SEARCH_HISTORY_SCOPES,
+} from '../hooks/useSearchHistory';
 import type {
   MenuKey,
   PermissionAction,
@@ -62,6 +67,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             ui_preferences: {
               ...(prev.ui_preferences || {}),
               ...patch,
+              ...(patch.search_history
+                ? {
+                    search_history: {
+                      ...(prev.ui_preferences?.search_history || {}),
+                      ...patch.search_history,
+                    },
+                  }
+                : {}),
             },
           }
         : prev
@@ -107,6 +120,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (localPins.length > 0) {
         void updateUiPreferences({ pinned_menus: localPins });
       }
+    }
+
+    const serverHist = user.ui_preferences?.search_history;
+    const localAll = readAllLocalSearchHistory(user.username);
+    if (serverHist && typeof serverHist === 'object') {
+      applyServerSearchHistory(user.username, serverHist);
+      const missingLocal: typeof localAll = {};
+      for (const sc of SEARCH_HISTORY_SCOPES) {
+        if (!Object.prototype.hasOwnProperty.call(serverHist, sc) && localAll[sc]?.length) {
+          missingLocal[sc] = localAll[sc];
+        }
+      }
+      if (Object.keys(missingLocal).length > 0) {
+        void updateUiPreferences({ search_history: missingLocal });
+      }
+    } else if (Object.keys(localAll).length > 0) {
+      void updateUiPreferences({ search_history: localAll });
     }
   }, [user, updateUiPreferences]);
 

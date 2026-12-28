@@ -42,9 +42,26 @@ export interface MenuDefinition {
 
 export type UiTheme = 'light' | 'blue' | 'dark';
 
+export type SearchHistoryScope =
+  | 'products'
+  | 'inventory'
+  | 'suppliers'
+  | 'clients'
+  | 'receiving'
+  | 'ledger'
+  | 'orders';
+
+export interface SearchHistoryEntry {
+  query: string;
+  resultCount?: number;
+  pinned: boolean;
+  lastUsedAt: number;
+}
+
 export interface UserUiPreferences {
   pinned_menus?: string[] | null;
   theme?: UiTheme | null;
+  search_history?: Partial<Record<SearchHistoryScope, SearchHistoryEntry[]>> | null;
 }
 
 export interface User {
