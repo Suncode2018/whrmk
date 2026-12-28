@@ -391,6 +391,13 @@ def submit_stock_transaction(
     )
 
 
+MAX_SEARCH_TOKENS = 8
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 @router.get("/api/stock/transactions", response_model=list[StockTransactionRead])
 def list_stock_transactions(
     session: Annotated[Session, Depends(get_session)],
@@ -403,14 +410,16 @@ def list_stock_transactions(
     if tx_type and tx_type.strip().upper() != "ALL":
         stmt = stmt.where(StockTransaction.tx_type == tx_type.strip().upper())
     if q and q.strip():
-        kw = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
-                StockTransaction.doc_no.ilike(kw),  # type: ignore[attr-defined]
-                StockTransaction.reference_no.ilike(kw),  # type: ignore[union-attr]
-                StockTransaction.note.ilike(kw),  # type: ignore[union-attr]
+        tokens = [tok for tok in q.strip().split() if tok][:MAX_SEARCH_TOKENS]
+        for tok in tokens:
+            escaped = f"%{_escape_like(tok)}%"
+            stmt = stmt.where(
+                or_(
+                    StockTransaction.doc_no.ilike(escaped, escape="\\"),  # type: ignore[attr-defined]
+                    StockTransaction.reference_no.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
+                    StockTransaction.note.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
+                )
             )
-        )
     stmt = stmt.limit(limit)
     txs = session.exec(stmt).all()
     return [format_transaction_read(session, tx) for tx in txs]

@@ -101,7 +101,7 @@ def _ensure_additive_migrations() -> None:
         sb_cols = {col["name"] for col in inspector.get_columns("stock_balances")}
         sb_additions = [
             ("mfg_date", "DATE"),
-            ("received_at", "DATETIME"),
+            ("received_at", "TIMESTAMP"),
         ]
         with engine.begin() as conn:
             for col_name, col_sql in sb_additions:

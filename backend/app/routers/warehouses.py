@@ -115,8 +115,8 @@ def update_warehouse(
         wh.code = new_code
     if payload.name is not None:
         wh.name = payload.name.strip()
-    if payload.address is not None:
-        wh.address = payload.address.strip() or None
+    if "address" in payload.model_fields_set:
+        wh.address = (payload.address or "").strip() or None
     if payload.is_active is not None:
         wh.is_active = payload.is_active
 
@@ -277,8 +277,8 @@ def update_location(
         loc.bin_code = new_bin
     if payload.zone is not None:
         loc.zone = payload.zone.strip()
-    if payload.description is not None:
-        loc.description = payload.description.strip() or None
+    if "description" in payload.model_fields_set:
+        loc.description = (payload.description or "").strip() or None
     if payload.is_active is not None:
         loc.is_active = payload.is_active
 

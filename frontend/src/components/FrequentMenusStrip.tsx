@@ -203,8 +203,8 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
           isDraggable
             ? `cursor-grab active:cursor-grabbing border-dashed select-none ${
                 isDragOver
-                  ? 'border-amber-500 ring-2 ring-amber-500/45 bg-amber-500/10'
-                  : 'border-amber-500/45 bg-amber-500/[0.03]'
+                  ? 'border-orange-500 ring-2 ring-orange-500/45 bg-orange-500/10'
+                  : 'border-orange-500/45 bg-orange-500/[0.03]'
               } ${isDragging ? 'opacity-45' : ''}`
             : 'hover:border-neutral-300 dark:hover:border-white/20 hover:shadow-xs'
         }`}
@@ -237,7 +237,7 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
 
         {isDraggable ? (
           <span
-            className="pointer-events-none absolute top-2.5 left-2.5 p-1 text-amber-600/80 dark:text-amber-400/80"
+            className="pointer-events-none absolute top-2.5 left-2.5 p-1 text-orange-600/80 dark:text-orange-400/80"
             aria-hidden="true"
           >
             <GripVertical className="w-3.5 h-3.5" />
@@ -270,8 +270,8 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
           }
           className={`absolute top-2.5 right-2.5 inline-flex items-center gap-0.5 rounded-lg transition-all ${
             item.pinned
-              ? 'px-1.5 py-1 text-amber-600 dark:text-amber-400 bg-amber-500/10 opacity-100'
-              : 'p-1.5 text-neutral-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-amber-500 hover:bg-amber-500/10 dark:hover:text-amber-400'
+              ? 'px-1.5 py-1 text-orange-600 dark:text-orange-400 bg-orange-500/10 opacity-100'
+              : 'p-1.5 text-neutral-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-orange-500 hover:bg-orange-500/10 dark:hover:text-orange-400'
           }`}
         >
           <Pin className={`w-3 h-3 ${item.pinned ? 'fill-current' : ''}`} />
@@ -292,7 +292,7 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
                 movePinned(item.to, -1);
               }}
               title="เลื่อนไปทางซ้าย"
-              className="rounded-md bg-white/90 dark:bg-[#2a2a2a] border border-amber-500/30 p-1 text-neutral-600 dark:text-neutral-300 hover:text-amber-700 disabled:opacity-30 disabled:pointer-events-none"
+              className="rounded-md bg-white/90 dark:bg-[#2a2a2a] border border-orange-500/30 p-1 text-neutral-600 dark:text-neutral-300 hover:text-orange-700 disabled:opacity-30 disabled:pointer-events-none"
             >
               <ArrowLeft className="w-3 h-3" />
             </button>
@@ -304,7 +304,7 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
                 movePinned(item.to, 1);
               }}
               title="เลื่อนไปทางขวา"
-              className="rounded-md bg-white/90 dark:bg-[#2a2a2a] border border-amber-500/30 p-1 text-neutral-600 dark:text-neutral-300 hover:text-amber-700 disabled:opacity-30 disabled:pointer-events-none"
+              className="rounded-md bg-white/90 dark:bg-[#2a2a2a] border border-orange-500/30 p-1 text-neutral-600 dark:text-neutral-300 hover:text-orange-700 disabled:opacity-30 disabled:pointer-events-none"
             >
               <ArrowRight className="w-3 h-3" />
             </button>
@@ -324,7 +324,7 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
         <section className="space-y-2.5" aria-label="ปักหมุด">
           <div className="flex items-center justify-between gap-2 px-0.5">
             <div className="flex items-center gap-1.5">
-              <Pin className="w-3.5 h-3.5 text-amber-500 fill-current" />
+              <Pin className="w-3.5 h-3.5 text-orange-500 fill-current" />
               <h3 className="text-xs font-semibold text-neutral-700 dark:text-neutral-200">
                 ปักหมุด
               </h3>
@@ -348,7 +348,7 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
                   }
                   className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium border transition-colors ${
                     isPinUnlocked
-                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35 hover:bg-amber-500/25'
+                      ? 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/35 hover:bg-orange-500/25'
                       : 'border-neutral-200/80 dark:border-white/10 text-neutral-500 hover:text-neutral-900 dark:hover:text-white'
                   }`}
                 >

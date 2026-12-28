@@ -19,7 +19,7 @@ description: >-
 - **บุคลิกแบรนด์:** เรียบง่าย มืออาชีพ แม่นยำ เชื่อถือได้ (Minimal, Clinical, Industrial Precision)
 - **น้ำเสียงของข้อความ (UX Copy):**
   - ใช้ภาษาไทยที่กระชับ ชัดเจน ลงมือทำได้ทันที (เช่น *"รับสินค้าเข้า"*, *"เบิกสินค้าออก (FEFO)"*, *"งานค้างส่งเร่งด่วน"*)
-  - ใส่วงเล็บคำศัพท์มาตรฐานสากลเฉพาะจุดที่ช่วยให้ทีมคลังเข้าใจเร็วขึ้น เช่น `FG`, `RM`, `PKG`, `SEMI`, `BULK`, `FEFO`, `SKU`, `Lot`, `Min Stock`, `Adjust`
+  - ใส่วงเล็บคำศัพท์มาตรฐานสากลเฉพาะจุดที่ช่วยให้ทีมคลังเข้าใจเร็วขึ้น เช่น `FG`, `RM`, `PK`, `SEMI`, `BULK`, `FEFO`, `SKU`, `Lot`, `Min Stock`, `Adjust` *(ใช้ป้าย **`PK`** สำหรับบรรจุภัณฑ์ใน UI แทน `PKG`)*
   - ข้อความแจ้งเตือน/Error ต้องบอก **สาเหตุและสิ่งที่จะต้องทำต่อ** พร้อมระบุรหัส `SKU` หรือเลขที่เอกสารเมื่อเกี่ยวข้อง
 
 ---
@@ -27,26 +27,27 @@ description: >-
 ## 2. โทนสีและธีม (Color Palette & Theme Tokens)
 
 > **ธีมเริ่มต้น (Default Theme): Light Mode**
-> `frontend/index.html` ไม่มี `class="dark"` และ `ThemeContext.tsx` เริ่มต้นที่ `'light'` เสมอ (รองรับการสลับเป็น Dark Mode โดยบันทึกใน `localStorage` คีย์ `whrmk_theme`)
+> `frontend/index.html` ไม่มี `class="dark"` และ `ThemeContext.tsx` รองรับ **3 ธีม** คือ **`Light` (Default)**, **`Blue`** (`class="theme-blue"`, โทน Slate-Blue & Cobalt `#eef3f9` / `#1a73e8`), และ **`Dark`** (`class="dark"`) โดยบันทึกใน `localStorage` คีย์ `whrmk_theme` และ **ซิงค์รายบัญชีข้ามเครื่อง** ผ่าน `users.ui_preferences.theme` (`PUT /api/auth/me/preferences`)
 
-### สีพื้นผิวหลัก (Monochrome Surfaces)
-| บทบาท | Light Mode *(Default)* | Dark Mode |
-| :--- | :--- | :--- |
-| **Sidebar** | `#f9f9f9` (`bg-[#f9f9f9]`) | `#0d0d0d` (`dark:bg-[#0d0d0d]`) |
-| **Main Workspace** | `#ffffff` (`bg-white`) | `#171717` (`dark:bg-[#171717]`) |
-| **Card / Modal / Table Container** | `#ffffff` (`bg-white`) | `#212121` (`dark:bg-[#212121]`) |
-| **Table Header** | `bg-neutral-50/80` | `dark:bg-[#1b1b1b]` |
-| **Input / Search Bar** | `bg-neutral-50` / `bg-neutral-100/90` | `dark:bg-[#171717]` / `dark:bg-[#212121]` |
-| **Border (ขอบบางพิเศษ)** | `border-neutral-200/80` | `dark:border-white/[0.07]` – `[0.08]` |
-| **Primary Button** | `bg-neutral-900 text-white` | `dark:bg-white dark:text-neutral-950` |
+### สีพื้นผิวหลัก (Surfaces)
+| บทบาท | Light Mode *(Default)* | Blue Mode (`theme-blue`) | Dark Mode |
+| :--- | :--- | :--- | :--- |
+| **Sidebar** | `#f9f9f9` (`bg-[#f9f9f9]`) | `#f5f8fc` / `#ffffff` | `#0d0d0d` (`dark:bg-[#0d0d0d]`) |
+| **Main Workspace** | `#ffffff` (`bg-white`) | `#eef3f9` | `#171717` (`dark:bg-[#171717]`) |
+| **Card / Modal / Table Container** | `#ffffff` (`bg-white`) | `#ffffff` (`#dde6f2` border) | `#212121` (`dark:bg-[#212121]`) |
+| **Table Header** | `bg-neutral-50/80` | `#f5f8fc` | `dark:bg-[#1b1b1b]` |
+| **Input / Search Bar** | `bg-neutral-50` / `bg-neutral-100/90` | `#ffffff` (`#cbd5e1` border, `#2563eb` focus) | `dark:bg-[#171717]` / `dark:bg-[#212121]` |
+| **Border (ขอบบางพิเศษ)** | `border-neutral-200/80` | `#dde6f2` | `dark:border-white/[0.07]` – `[0.08]` |
+| **Primary Button** | `bg-neutral-900 text-white` | `#1a73e8` (`hover: #1557b0`) | `dark:bg-white dark:text-neutral-950` |
 
 ### สีสถานะที่มีความหมาย (Semantic Accents)
-ใช้สีฉูดฉาดเฉพาะกับ **Badge สถานะ, ไอคอนเตือน และตัวเลขสำคัญ** เท่านั้น ห้ามใช้เป็นสีพื้นหลังหลักของหน้า:
+ใช้สีฉูดฉาดเฉพาะกับ **Badge สถานะ, ไอคอนเตือน, หมุดเมนู และตัวเลขสำคัญ** เท่านั้น ห้ามใช้เป็นสีพื้นหลังหลักของหน้า:
 
 | ความหมาย | สีที่ใช้ | ตัวอย่างการใช้งาน |
 | :--- | :--- | :--- |
 | **ปกติ / สำเร็จ / รับเข้า / FG** | `emerald` (`bg-emerald-500/15 text-emerald-700 dark:text-emerald-400`) | สต็อกปกติ, `INBOUND`, ประเภท `FG`, พร้อมส่ง/เสร็จสิ้น |
-| **เฝ้าระวัง / ใกล้หมด / เบิกออก / PKG** | `amber` (`bg-amber-500/15 text-amber-700 dark:text-amber-300`) | `Low Stock`, ใกล้หมดอายุ (≤30 วัน), `OUTBOUND`, `PKG`, ความด่วน `HIGH` |
+| **ปักหมุดเมนู / จัดเรียงหมุด** | `orange` (`orange-500`, e.g. `text-orange-500`) | ไอคอนหมุดปักเมนู, ป้ายลำดับหมุด, ปุ่ม Unlock/ลากจัดเรียง *(แยกจาก `amber` แจ้งเตือน และไม่ใช้สีแดง `red`)* |
+| **เฝ้าระวัง / ใกล้หมด / เบิกออก / PK** | `amber` (`bg-amber-500/15 text-amber-700 dark:text-amber-300`) | `Low Stock`, ใกล้หมดอายุ (≤30 วัน), `OUTBOUND`, `PK`, ความด่วน `HIGH` |
 | **ข้อมูล / โอนย้าย / คุมล็อต / RM** | `sky` (`bg-sky-500/15 text-sky-700 dark:text-sky-300`) | `TRANSFER`, ประเภท `RM`, `WEIGHING`/`MIXING`, แบ่งส่ง |
 | **พิเศษ / ปรับยอด / QC / SEMI** | `purple` (`bg-purple-500/15 text-purple-700 dark:text-purple-300`) | `ADJUSTMENT`, `MICRO_QC`, ประเภท `SEMI` |
 | **วิกฤต / หมดอายุ / ด่วนมาก / Error** | `red` (`bg-red-500/15 text-red-700 dark:text-red-400`) | `EXPIRED`, `URGENT` (ด่วนมาก), `RM_WAIT`, ข้อผิดพลาดระบบ |
@@ -84,9 +85,9 @@ description: >-
 
 ## 6. กฎเหล็ก DO / DON'T ด้านสไตล์แบรนด์
 
-- **DO:** รักษาพื้นหลังแบบ Monochrome (ขาว/เทาอ่อนใน Light Mode และดำ/เทาเข้มใน Dark Mode) เพื่อลดความล้าสายตาเวลาพนักงานจ้องตารางทั้งวัน
-- **DO:** ตรวจสอบความคมชัด (Contrast) และหน้าตาทั้ง **Light Mode** และ **Dark Mode** ทุกครั้งเมื่อเพิ่มหน้าหรือคอมโพเนนต์ใหม่
-- **DO:** จัดกลุ่มเมนู Sidebar 4 หมวดหลัก (`ภาพรวม & งานค้างส่ง`, `ปฏิบัติการคลัง (WMS)`, `แบรนด์ & แคตตาล็อก OEM`, `ข้อมูลหลัก & ระบบ`) ให้สอดคล้องกัน
-- **DON'T:** **ห้าม**ใช้ Gradient สีฉูดฉาดหรือสีนีออนเป็นพื้นหลังการ์ด/ปุ่มหลัก
+- **DO:** รักษาพื้นหลังที่สบายตาในทั้ง 3 ธีม (**Light**, **Blue**, **Dark**) และตรวจสอบความคมชัด (Contrast) ทุกครั้งเมื่อเพิ่มหน้าหรือคอมโพเนนต์ใหม่
+- **DO:** ใช้สี **`orange-500`** สำหรับหมุดเมนู (Pins / Unlock / Drag) เพื่อแยกชัดเจนจาก `amber` (แจ้งเตือน) และ `red` (อันตราย/Error)
+- **DO:** จัดกลุ่มเมนู 4 หมวดหลัก (**`ปักหมุด`**, **`งานคลัง`**, **`รายงาน`**, **`ข้อมูลหลัก`**) ให้สอดคล้องกันทั้งหน้าเมนู (`/`) และ Sidebar แบบ **Collapsible Accordion** (ย่อเป็นค่าเริ่มต้น, ขยายอัตโนมัติตามหน้าที่เปิดอยู่, ซิงค์ลำดับหมุดผ่าน `users.ui_preferences`)
+- **DON'T:** **ห้าม**ใช้สีแดง (`red`) กับไอคอนปักหมุดเมนู และ**ห้าม**ใช้ Gradient สีฉูดฉาดหรือสีนีออนเป็นพื้นหลังการ์ด/ปุ่มหลัก
 - **DON'T:** **ห้าม**โหลดรูปภาพหรือฟอนต์จาก CDN ภายนอกที่ไม่ได้อยู่ใน CSP ของ `deploy/nginx-whrmk.conf`
 - **DON'T:** **ห้าม**เขียนสไตล์ปุ่มหรือ Input แบบสุ่มนอกเหนือจากคลาส `.owui-*` โดยไม่มีเหตุผลจำเป็น

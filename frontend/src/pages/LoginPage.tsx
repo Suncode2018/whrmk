@@ -70,7 +70,7 @@ export const LoginPage: React.FC = () => {
 
     const renderGoogleBtn = () => {
       if (!window.google?.accounts?.id || !googleBtnRef.current) return;
-      googleBtnRef.current.innerHTML = '';
+      googleBtnRef.current.replaceChildren();
       window.google.accounts.id.initialize({
         client_id: activeClientId,
         callback: async (response) => {

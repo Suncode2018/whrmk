@@ -25,6 +25,12 @@ from app.schemas.api_schemas import (
 
 router = APIRouter(tags=["Production Orders & Backlog"])
 
+MAX_SEARCH_TOKENS = 8
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
 VALID_STAGES = {
     "BACKLOG",
     "RM_WAIT",
@@ -166,16 +172,18 @@ def list_orders(
     if priority and priority.strip().upper() != "ALL":
         stmt = stmt.where(ProductionOrder.priority == priority.strip().upper())
     if q and q.strip():
-        kw = f"%{q.strip()}%"
-        stmt = stmt.where(
-            or_(
-                ProductionOrder.order_no.ilike(kw),  # type: ignore[attr-defined]
-                ProductionOrder.po_reference.ilike(kw),  # type: ignore[union-attr]
-                ProductionOrder.packaging_spec.ilike(kw),  # type: ignore[union-attr]
-                ProductionOrder.subcontractor.ilike(kw),  # type: ignore[union-attr]
-                ProductionOrder.note.ilike(kw),  # type: ignore[union-attr]
+        tokens = [tok for tok in q.strip().split() if tok][:MAX_SEARCH_TOKENS]
+        for tok in tokens:
+            escaped = f"%{_escape_like(tok)}%"
+            stmt = stmt.where(
+                or_(
+                    ProductionOrder.order_no.ilike(escaped, escape="\\"),  # type: ignore[attr-defined]
+                    ProductionOrder.po_reference.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
+                    ProductionOrder.packaging_spec.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
+                    ProductionOrder.subcontractor.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
+                    ProductionOrder.note.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
+                )
             )
-        )
 
     orders = sort_orders(list(session.exec(stmt).all()))
     return [build_order_read(session, o) for o in orders]
