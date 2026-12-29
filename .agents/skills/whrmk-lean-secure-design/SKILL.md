@@ -69,5 +69,6 @@ description: กรอบออกแบบและวางแผนงาน 
 - ธุรกรรมสต็อก & `DAMAGE` Guard: [whrmk-stock-safety](file:///c:/code/whrmk/.agents/skills/whrmk-stock-safety/SKILL.md)
 - ออกแบบฐานข้อมูล LEAN & SQLite ↔ PostgreSQL: [whrmk-database-design](file:///c:/code/whrmk/.agents/skills/whrmk-database-design/SKILL.md)
 - มาตรฐานค้นหา & ประวัติซิงค์ข้ามเครื่อง: [whrmk-search-history](file:///c:/code/whrmk/.agents/skills/whrmk-search-history/SKILL.md)
+- หน้าจอ EOB (PDA) & การสแกนคลังสินค้า: [whrmk-eob-pda](file:///c:/code/whrmk/.agents/skills/whrmk-eob-pda/SKILL.md)
 - อัตลักษณ์แบรนด์ & ธีม UI: [whrmk-brand](file:///c:/code/whrmk/.agents/skills/whrmk-brand/SKILL.md)
 - กระบวนการ SDLC: [whrmk-sdlc](file:///c:/code/whrmk/.agents/skills/whrmk-sdlc/SKILL.md)
