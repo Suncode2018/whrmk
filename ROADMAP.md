@@ -32,6 +32,12 @@
 3. **โอนย้ายข้ามคลัง 2 จังหวะ**
    - ต้นทางส่งออก → จุดพัก `RCV` คลังปลายทาง → จัดเก็บขึ้นชั้นวางปลายทาง
 4. **ต่อยอดกระบวนการรับเข้า (Inbound Enhancements — *รอดำเนินการ ⏳*)**
+   - **การสร้าง PO 2 แบบ (Manual & File Upload · เฉพาะ Desktop):**
+     - **แบบที่ 1 — สร้าง PO แบบเดิมที่มีอยู่ (Manual / Scan):** คีย์ผ่านหน้า Desktop (`/receiving`) หรือสแกนสร้างบน EOB (`/pda/receiving`) รองรับ `มี PO`, `สร้าง PO`, และ `ผูกใบงาน (Job)`
+     - **แบบที่ 2 — สร้าง PO แบบอัปโหลดไฟล์ (File Upload → Preview → Confirm):**
+       - รองรับไฟล์ **`.xlsx` / `.csv`** (จากระบบ ERP หรือ Template มาตรฐาน) และต่อยอด **`.pdf` (ใบสั่งซื้อ PO)**
+       - **2-Step Safe Import (ไม่บันทึกเข้าสต็อกทันที):** อัปโหลด → แปลงและ **Preview + Auto-Match** (`Supplier`, `SKU`/`Barcode`/`alt_codes`, จำนวน, `qty_decimals`, ราคา, VAT, เลข `PO`, `Job`) → ไฮไลต์แถวที่จับคู่ไม่ได้หรือผิดหมวดให้แก้ไขบนจอก่อนกดยืนยันสร้างใบรับ (`OPEN`)
+       - **Security-by-Design:** จำกัดขนาดไฟล์ + ตรวจชนิดไฟล์จริง (MIME/Magic bytes), กัน Formula Injection (`= + - @`), parse ในหน่วยความจำแล้วทิ้งไม่เก็บไฟล์ค้างบนดิสก์, `require_permission("receiving", "create")`, `request_id` Idempotency, และไม่ commit ไฟล์ PO จริงขึ้น Git ([AGENTS.md](file:///c:/code/whrmk/AGENTS.md))
    - **ถอย Process ใบรับเข้าสต็อกแล้ว (Admin-Only Receipt Reversal):** กรณีรับเข้าจุดพัก `RCV` แล้วพบว่าคีย์จำนวน/Lot ผิด ให้ Admin (`require_admin`) ถอยยอดได้แบบ **Immutable Reversal** ผ่าน `stock_service.py` พร้อม `request_id` Idempotency + บังคับ `reason` + Audit Log **`INBOUND_RECEIPT_REVERSED`** *(ตรวจก่อนว่ายอด Lot นั้นในจุดพักยังมีเหลือพอให้หักกลับ — ถ้าถูกย้าย/เบิกไปแล้วต้องบล็อก `HTTP 400` กันสต็อกติดลบ)* และย้อนสถานะใบรับ `COMPLETED → PARTIAL / OPEN`
    - **พิมพ์ใบรับเข้า & สติกเกอร์ Lot / พาเลทหลังรับเข้า:** เพิ่มปุ่มพิมพ์ใบรับสินค้า (PDF) และสติกเกอร์ QR/Barcode ติดลัง/พาเลท (รูปแบบฟิลด์ `SKU|LOT|MFG|EXP|QTY` ตรงกับ `scanParser.ts`)
    - **เชื่อมจัดเก็บ (`Putaway`) บน EOB (PDA) (`/pda/putaway`):** หลังตรวจรับครบใน `/pda/receiving/:orderId` ให้กดไปจัดเก็บต่อบนเครื่อง EOB ได้ทันทีโดยไม่ต้องสลับกลับหน้า Desktop (ยิงสินค้า/จุดพัก `RCV` → ยิง `Bin Code` ชั้นวางปลายทาง)
