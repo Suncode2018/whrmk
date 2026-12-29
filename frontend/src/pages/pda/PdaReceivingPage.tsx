@@ -21,6 +21,7 @@ import { apiFetch } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import type {
+  InboundJobOption,
   InboundOrderDetail,
   InboundOrderLine,
   InboundOrderListResponse,
@@ -335,6 +336,7 @@ const PdaReceiveListView: React.FC = () => {
   const [sourceMode, setSourceMode] = useState<InboundSourceMode>('EXISTING_PO');
   const [warehouseId, setWarehouseId] = useState<number>(0);
   const [supplierId, setSupplierId] = useState<number>(0);
+  const [productionOrderId, setProductionOrderId] = useState<number>(0);
   const [referenceNo, setReferenceNo] = useState('');
   const [supplierDocNo, setSupplierDocNo] = useState('');
   const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
@@ -373,6 +375,12 @@ const PdaReceiveListView: React.FC = () => {
     enabled: createMode && sourceMode !== 'PRODUCTION',
   });
 
+  const { data: jobOptions = [] } = useQuery({
+    queryKey: ['inbound-job-options'],
+    queryFn: () => apiFetch<InboundJobOption[]>('/api/inbound/job-options'),
+    enabled: createMode,
+  });
+
   useEffect(() => {
     if (createMode && warehouses.length > 0 && !warehouseId) {
       setWarehouseId(warehouses[0].id);
@@ -400,6 +408,7 @@ const PdaReceiveListView: React.FC = () => {
           source_mode: sourceMode,
           warehouse_id: warehouseId,
           supplier_id: sourceMode === 'PRODUCTION' ? null : supplierId || null,
+          production_order_id: productionOrderId || null,
           reference_no: sourceMode === 'NEW_PO' ? null : referenceNo.trim() || null,
           supplier_doc_no: supplierDocNo.trim() || null,
           document_date: todayIso(),
@@ -515,6 +524,25 @@ const PdaReceiveListView: React.FC = () => {
             level: 'ok',
             text: `กรองสินค้า ${res.product.sku} · ${res.product.name}`,
           });
+          return;
+        }
+
+        if (res.match_type === 'JOB' && res.production_order_id) {
+          if (canCreate) {
+            setCreateMode(true);
+            setProductionOrderId(res.production_order_id);
+            playScanFeedback('warn');
+            setFeedback({
+              level: 'warn',
+              text: `ผูกใบงาน ${res.job_no} แล้ว — ยิงสินค้าเพิ่มรายการ`,
+            });
+          } else {
+            playScanFeedback('error');
+            setFeedback({
+              level: 'error',
+              text: `พบใบงาน ${res.job_no} แต่ยังไม่มีใบรับและคุณไม่มีสิทธิ์สร้างใบรับ`,
+            });
+          }
           return;
         }
 
@@ -763,6 +791,11 @@ const PdaReceiveListView: React.FC = () => {
                     <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
                       <span className="font-mono">{ord.reference_no}</span> · {ord.supplier_name}
                     </div>
+                    {ord.job_no && (
+                      <div className="inline-flex items-center rounded-md bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                        Job: {ord.job_no}
+                      </div>
+                    )}
                     <div className="space-y-1">
                       <div className="h-1.5 w-full rounded-full bg-neutral-200/80 dark:bg-white/10 overflow-hidden">
                         <div
@@ -881,6 +914,24 @@ const PdaReceiveListView: React.FC = () => {
                   />
                 </label>
               )}
+
+              <label className="block">
+                <span className="text-[11px] text-neutral-500">
+                  ผูกใบงาน (Job — ไม่บังคับ)
+                </span>
+                <select
+                  value={productionOrderId}
+                  onChange={(e) => setProductionOrderId(Number(e.target.value))}
+                  className="owui-input mt-0.5 text-xs"
+                >
+                  <option value={0}>-- ไม่ผูกใบงาน (สต็อกกลาง) --</option>
+                  {jobOptions.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.order_no} · {j.client_name} · {j.product_sku}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
 
             <div className="pt-1 flex items-center justify-between gap-2">
@@ -1541,9 +1592,16 @@ const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
             >
               <ArrowLeft className="w-4 h-4" />
             </button>
-            <span className="font-mono text-xs font-semibold truncate">
-              {order.receive_no}
-            </span>
+            <div className="min-w-0">
+              <div className="font-mono text-xs font-semibold truncate">
+                {order.receive_no}
+              </div>
+              {order.job_no && (
+                <div className="inline-flex items-center rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                  Job: {order.job_no}
+                </div>
+              )}
+            </div>
           </div>
 
           <button

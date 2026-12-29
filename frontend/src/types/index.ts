@@ -566,6 +566,9 @@ export interface InboundOrderListItem {
   warehouse_name: string;
   supplier_id: number | null;
   supplier_name: string;
+  production_order_id?: number | null;
+  job_no?: string | null;
+  job_client_name?: string | null;
   reference_no: string;
   supplier_doc_no: string | null;
   document_date: string;
@@ -607,7 +610,21 @@ export interface InboundOrderDetail extends InboundOrderListItem {
   staging_locations: InboundStagingLocation[];
 }
 
-export type InboundScanMatchType = 'ORDER' | 'LOCATION' | 'PRODUCT' | 'NOT_FOUND';
+export interface InboundJobOption {
+  id: number;
+  order_no: string;
+  po_reference: string | null;
+  client_name: string;
+  product_id: number;
+  product_sku: string;
+  product_name: string;
+  target_qty: number;
+  delivered_qty: number;
+  stage: string;
+  priority: string;
+}
+
+export type InboundScanMatchType = 'ORDER' | 'LOCATION' | 'PRODUCT' | 'JOB' | 'NOT_FOUND';
 
 export interface InboundScanResolveResponse {
   match_type: InboundScanMatchType;
@@ -616,6 +633,8 @@ export interface InboundScanResolveResponse {
   receive_no: string | null;
   receive_type: InboundReceiveType | null;
   order_status: InboundStatus | null;
+  production_order_id: number | null;
+  job_no: string | null;
   location_id: number | null;
   bin_code: string | null;
   zone: string | null;

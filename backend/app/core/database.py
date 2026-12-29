@@ -110,6 +110,20 @@ def _ensure_additive_migrations() -> None:
                         text(f"ALTER TABLE stock_balances ADD COLUMN {col_name} {col_sql}")
                     )
 
+    if "inbound_orders" in tables:
+        inb_cols = {col["name"] for col in inspector.get_columns("inbound_orders")}
+        if "production_order_id" not in inb_cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE inbound_orders ADD COLUMN production_order_id INTEGER")
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_inbound_orders_production_order_id "
+                        "ON inbound_orders (production_order_id)"
+                    )
+                )
+
     if "user_menu_permissions" in tables:
         with engine.begin() as conn:
             legacy_rows = conn.execute(

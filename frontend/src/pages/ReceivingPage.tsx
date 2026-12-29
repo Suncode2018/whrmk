@@ -28,6 +28,7 @@ import { SearchHistoryDropdown } from '../components/SearchHistoryDropdown';
 import { useAuth } from '../context/AuthContext';
 import { filterHistoryItems, useSearchHistory } from '../hooks/useSearchHistory';
 import type {
+  InboundJobOption,
   InboundOrderDetail,
   InboundOrderListResponse,
   InboundReceiveType,
@@ -174,6 +175,7 @@ export const ReceivingPage: React.FC = () => {
   const [supplierDocNo, setSupplierDocNo] = useState('');
   const [documentDate, setDocumentDate] = useState(todayIso());
   const [referenceNo, setReferenceNo] = useState('');
+  const [productionOrderId, setProductionOrderId] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
   const [vatPercent, setVatPercent] = useState('0');
   const [formulaCode, setFormulaCode] = useState('');
@@ -260,6 +262,12 @@ export const ReceivingPage: React.FC = () => {
   const { data: products = [] } = useQuery<Product[]>({
     queryKey: ['products-active'],
     queryFn: () => apiFetch<Product[]>('/api/products?active_only=true'),
+  });
+
+  const { data: jobOptions = [] } = useQuery<InboundJobOption[]>({
+    queryKey: ['inbound-job-options'],
+    queryFn: () => apiFetch<InboundJobOption[]>('/api/inbound/job-options'),
+    enabled: formMode !== null,
   });
 
   // Default Warehouse -> WH01 (or first active)
@@ -410,6 +418,7 @@ export const ReceivingPage: React.FC = () => {
     setSupplierDocNo('');
     setDocumentDate(todayIso());
     setReferenceNo('');
+    setProductionOrderId('');
     setVatPercent(formMode === 'NEW_PO' ? '7' : '0');
     setFormulaCode('');
     setFormulaName('');
@@ -538,6 +547,7 @@ export const ReceivingPage: React.FC = () => {
           warehouse_id: Number(warehouseId),
           supplier_id:
             formMode === 'PRODUCTION' ? null : Number(supplierId) || null,
+          production_order_id: productionOrderId ? Number(productionOrderId) : null,
           reference_no: formMode === 'NEW_PO' ? null : referenceNo.trim() || null,
           supplier_doc_no: supplierDocNo.trim() || null,
           document_date: documentDate || todayIso(),
@@ -1157,6 +1167,23 @@ export const ReceivingPage: React.FC = () => {
                     ))}
                   </select>
                 </div>
+                <div className="md:col-span-3">
+                  <label className="block text-[11px] text-neutral-500 mb-1">
+                    ผูกใบงานผลิต / Job ลูกค้า (ไม่บังคับ)
+                  </label>
+                  <select
+                    value={productionOrderId}
+                    onChange={(e) => setProductionOrderId(e.target.value)}
+                    className="owui-input"
+                  >
+                    <option value="">-- ไม่ผูกใบงาน (สต็อกกลาง) --</option>
+                    {jobOptions.map((j) => (
+                      <option key={j.id} value={String(j.id)}>
+                        {j.order_no} · {j.client_name} · {j.product_sku} ({formatNumber(j.target_qty)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -1249,6 +1276,23 @@ export const ReceivingPage: React.FC = () => {
                     {warehouses.map((w) => (
                       <option key={w.id} value={String(w.id)}>
                         {w.code} · {w.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="md:col-span-3">
+                  <label className="block text-[11px] text-neutral-500 mb-1">
+                    ผูกใบงานผลิต / Job ลูกค้า (ไม่บังคับ)
+                  </label>
+                  <select
+                    value={productionOrderId}
+                    onChange={(e) => setProductionOrderId(e.target.value)}
+                    className="owui-input"
+                  >
+                    <option value="">-- ไม่ผูกใบงาน (สต็อกกลาง) --</option>
+                    {jobOptions.map((j) => (
+                      <option key={j.id} value={String(j.id)}>
+                        {j.order_no} · {j.client_name} · {j.product_sku} ({formatNumber(j.target_qty)})
                       </option>
                     ))}
                   </select>
@@ -1841,6 +1885,11 @@ export const ReceivingPage: React.FC = () => {
                           {o.source_mode === 'PRODUCTION' ? 'MO' : 'PO'}: {o.reference_no}
                           {o.supplier_doc_no ? ` · เอกสาร ${o.supplier_doc_no}` : ''}
                         </div>
+                        {o.job_no && (
+                          <span className="mt-1 inline-flex items-center rounded-md bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                            Job: {o.job_no}
+                          </span>
+                        )}
                       </td>
                       <td className="owui-table-td text-xs">
                         <div className="font-mono text-[11px] text-neutral-500">
@@ -2005,6 +2054,12 @@ export const ReceivingPage: React.FC = () => {
                     <span className="ml-3">
                       เลขเอกสารผู้ส่ง:{' '}
                       <span className="font-mono">{detail.supplier_doc_no}</span>
+                    </span>
+                  )}
+                  {detail.job_no && (
+                    <span className="ml-3 inline-flex items-center rounded-md bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                      Job: {detail.job_no}
+                      {detail.job_client_name ? ` (${detail.job_client_name})` : ''}
                     </span>
                   )}
                 </div>

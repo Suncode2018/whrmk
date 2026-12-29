@@ -739,6 +739,7 @@ class InboundOrderCreate(BaseModel):
     source_mode: str = Field(max_length=20)  # EXISTING_PO | NEW_PO | PRODUCTION
     warehouse_id: int
     supplier_id: Optional[int] = None
+    production_order_id: Optional[int] = None
     reference_no: Optional[str] = Field(default=None, max_length=80)
     supplier_doc_no: Optional[str] = Field(default=None, max_length=80)
     document_date: date
@@ -839,6 +840,9 @@ class InboundOrderListItem(BaseModel):
     warehouse_name: str
     supplier_id: Optional[int] = None
     supplier_name: str
+    production_order_id: Optional[int] = None
+    job_no: Optional[str] = None
+    job_client_name: Optional[str] = None
     reference_no: str
     supplier_doc_no: Optional[str] = None
     document_date: date
@@ -878,6 +882,9 @@ class InboundOrderDetailRead(BaseModel):
     warehouse_name: str
     supplier_id: Optional[int] = None
     supplier_name: str
+    production_order_id: Optional[int] = None
+    job_no: Optional[str] = None
+    job_client_name: Optional[str] = None
     reference_no: str
     supplier_doc_no: Optional[str] = None
     document_date: date
@@ -911,13 +918,29 @@ class InboundScanResolveRequest(BaseModel):
     receive_type: Optional[str] = Field(default=None, max_length=12)
 
 
+class InboundJobOptionRead(BaseModel):
+    id: int
+    order_no: str
+    po_reference: Optional[str] = None
+    client_name: str
+    product_id: int
+    product_sku: str
+    product_name: str
+    target_qty: int
+    delivered_qty: int
+    stage: str
+    priority: str
+
+
 class InboundScanResolveRead(BaseModel):
-    match_type: str  # ORDER | LOCATION | PRODUCT | NOT_FOUND
+    match_type: str  # ORDER | LOCATION | PRODUCT | JOB | NOT_FOUND
     normalized_code: str
     order_id: Optional[int] = None
     receive_no: Optional[str] = None
     receive_type: Optional[str] = None
     order_status: Optional[str] = None
+    production_order_id: Optional[int] = None
+    job_no: Optional[str] = None
     location_id: Optional[int] = None
     bin_code: Optional[str] = None
     zone: Optional[str] = None

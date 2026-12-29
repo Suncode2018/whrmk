@@ -10,11 +10,13 @@ from app.core.database import get_session
 from app.core.permissions import require_permission
 from app.core.rate_limit import extract_client_ip
 from app.models.entities import (
+    Client,
     InboundOrder,
     InboundOrderLine,
     InboundReceipt,
     Location,
     Product,
+    ProductionOrder,
     StockTransaction,
     Supplier,
     User,
@@ -24,6 +26,7 @@ from app.models.entities import (
 from app.routers.products import build_products_read
 from app.schemas.api_schemas import (
     InboundCancelRequest,
+    InboundJobOptionRead,
     InboundOrderCreate,
     InboundOrderDetailRead,
     InboundOrderLineRead,
@@ -101,6 +104,38 @@ def _matches_receive_type(item_type: str, receive_type: str) -> bool:
     if receive_type == "RM":
         return it in ("RM", "BULK")
     return it == receive_type
+
+
+def _resolve_job_meta(
+    session: Session, job_ids: list[int]
+) -> dict[int, tuple[str, str]]:
+    unique_ids = list({int(jid) for jid in job_ids if jid})
+    if not unique_ids:
+        return {}
+    jobs = list(
+        session.exec(
+            select(ProductionOrder).where(
+                ProductionOrder.id.in_(unique_ids)  # type: ignore[union-attr]
+            )
+        ).all()
+    )
+    client_ids = list({j.client_id for j in jobs if j.client_id})
+    client_map = (
+        {
+            c.id: c.name
+            for c in session.exec(
+                select(Client).where(Client.id.in_(client_ids))  # type: ignore[union-attr]
+            ).all()
+            if c.id is not None
+        }
+        if client_ids
+        else {}
+    )
+    return {
+        int(j.id): (j.order_no, client_map.get(j.client_id, "-"))
+        for j in jobs
+        if j.id is not None
+    }
 
 
 def _build_order_detail(
@@ -301,6 +336,14 @@ def _build_order_detail(
         if order.source_mode == "PRODUCTION"
         else (supplier.name if supplier else "-")
     )
+    job_no: Optional[str] = None
+    job_client_name: Optional[str] = None
+    if order.production_order_id:
+        job_meta = _resolve_job_meta(session, [order.production_order_id]).get(
+            order.production_order_id
+        )
+        if job_meta:
+            job_no, job_client_name = job_meta
 
     return InboundOrderDetailRead(
         id=order.id,  # type: ignore[arg-type]
@@ -312,6 +355,9 @@ def _build_order_detail(
         warehouse_name=wh.name if wh else "-",
         supplier_id=order.supplier_id,
         supplier_name=supplier_name,
+        production_order_id=order.production_order_id,
+        job_no=job_no,
+        job_client_name=job_client_name,
         reference_no=order.reference_no,
         supplier_doc_no=order.supplier_doc_no,
         document_date=order.document_date,
@@ -449,6 +495,10 @@ def list_inbound_orders(
         else {}
     )
 
+    job_map = _resolve_job_meta(
+        session, [o.production_order_id for o in filtered if o.production_order_id]
+    )
+
     if q and q.strip():
         kw = q.strip().lower()
         filtered = [
@@ -461,6 +511,13 @@ def list_inbound_orders(
             or (
                 o.supplier_id in sup_map
                 and kw in sup_map[o.supplier_id].name.lower()
+            )
+            or (
+                o.production_order_id in job_map
+                and (
+                    kw in job_map[o.production_order_id][0].lower()
+                    or kw in job_map[o.production_order_id][1].lower()
+                )
             )
             or (o.source_mode == "PRODUCTION" and kw in "ฝ่ายผลิต")
         ]
@@ -498,6 +555,9 @@ def list_inbound_orders(
             else ("รับเข้าสต็อกแล้ว · ยกเลิกใบรับไม่ได้" if total_received > 1e-6 else None)
         )
 
+        job_info = (
+            job_map.get(o.production_order_id) if o.production_order_id else None
+        )
         items.append(
             InboundOrderListItem(
                 id=o.id,  # type: ignore[arg-type]
@@ -513,6 +573,9 @@ def list_inbound_orders(
                     if o.source_mode == "PRODUCTION"
                     else (sup.name if sup else "-")
                 ),
+                production_order_id=o.production_order_id,
+                job_no=job_info[0] if job_info else None,
+                job_client_name=job_info[1] if job_info else None,
                 reference_no=o.reference_no,
                 supplier_doc_no=o.supplier_doc_no,
                 document_date=o.document_date,
@@ -542,6 +605,71 @@ def list_inbound_orders(
         tab_counts=tab_counts,
         data=items,
     )
+
+
+@router.get("/api/inbound/job-options", response_model=list[InboundJobOptionRead])
+def list_inbound_job_options(
+    session: Annotated[Session, Depends(get_session)],
+    _user: Annotated[User, Depends(require_permission("receiving", "read"))],
+    include_completed: bool = Query(default=False),
+    q: Optional[str] = Query(default=None, max_length=120),
+) -> list[InboundJobOptionRead]:
+    stmt = select(ProductionOrder).order_by(ProductionOrder.id.desc())
+    if not include_completed:
+        stmt = stmt.where(ProductionOrder.stage != "COMPLETED")
+    if q and q.strip():
+        tokens = [tok for tok in q.strip().split() if tok][:8]
+        for tok in tokens:
+            escaped = f"%{_escape_like(tok)}%"
+            stmt = stmt.where(
+                or_(
+                    ProductionOrder.order_no.ilike(escaped, escape="\\"),  # type: ignore[attr-defined]
+                    ProductionOrder.po_reference.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
+                )
+            )
+    jobs = list(session.exec(stmt.limit(100)).all())
+    if not jobs:
+        return []
+    client_ids = list({j.client_id for j in jobs if j.client_id})
+    prod_ids = list({j.product_id for j in jobs if j.product_id})
+    client_map = (
+        {
+            c.id: c.name
+            for c in session.exec(
+                select(Client).where(Client.id.in_(client_ids))  # type: ignore[union-attr]
+            ).all()
+            if c.id is not None
+        }
+        if client_ids
+        else {}
+    )
+    prod_map = (
+        {
+            p.id: p
+            for p in session.exec(
+                select(Product).where(Product.id.in_(prod_ids))  # type: ignore[union-attr]
+            ).all()
+            if p.id is not None
+        }
+        if prod_ids
+        else {}
+    )
+    return [
+        InboundJobOptionRead(
+            id=j.id,  # type: ignore[arg-type]
+            order_no=j.order_no,
+            po_reference=j.po_reference,
+            client_name=client_map.get(j.client_id, "-"),
+            product_id=j.product_id,
+            product_sku=prod_map[j.product_id].sku if j.product_id in prod_map else "-",
+            product_name=prod_map[j.product_id].name if j.product_id in prod_map else "-",
+            target_qty=j.target_qty,
+            delivered_qty=j.delivered_qty,
+            stage=j.stage,
+            priority=j.priority,
+        )
+        for j in jobs
+    ]
 
 
 @router.post(
@@ -639,6 +767,14 @@ def create_inbound_order(
                 detail=f"รายการที่ {idx} ({product.sku}): โหมดสร้าง PO กรุณาระบุราคาต่อหน่วยมากกว่า 0",
             )
 
+    linked_job: Optional[ProductionOrder] = None
+    if payload.production_order_id is not None:
+        linked_job = session.get(ProductionOrder, payload.production_order_id)
+        if not linked_job:
+            raise HTTPException(
+                status_code=400, detail="ไม่พบใบงานผลิต (Job) ที่เลือก"
+            )
+
     receive_no = _generate_receive_no(session, rtype)
     order = InboundOrder(
         receive_no=receive_no,
@@ -646,6 +782,7 @@ def create_inbound_order(
         source_mode=smode,
         warehouse_id=payload.warehouse_id,
         supplier_id=supplier.id if supplier else None,
+        production_order_id=linked_job.id if linked_job else None,
         reference_no=ref_no,
         supplier_doc_no=sup_doc_no,
         document_date=payload.document_date,
@@ -684,7 +821,10 @@ def create_inbound_order(
         actor=current_user.username,
         client_ip=extract_client_ip(request),
         target=order.receive_no,
-        detail=f"type={rtype} mode={smode} ref={ref_no} lines={len(payload.lines)}",
+        detail=(
+            f"type={rtype} mode={smode} ref={ref_no} "
+            f"job={linked_job.order_no if linked_job else '-'} lines={len(payload.lines)}"
+        ),
     )
 
     return _build_order_detail(session, order)
@@ -916,18 +1056,25 @@ def resolve_inbound_scan(
         if active_order is not None:
             target_wh_id = active_order.warehouse_id
 
-    # 1. Check ORDER (Document: RCV-, PO-, MO-, supplier_doc_no)
-    if payload.order_id is None or upper.startswith(("RCV-", "PO-", "MO-")):
+    # 1. Check ORDER (Document: RCV-, PO-, MO-, supplier_doc_no, or linked Job ORD-/JOB-)
+    matched_job: Optional[ProductionOrder] = session.exec(
+        select(ProductionOrder).where(func.upper(ProductionOrder.order_no) == upper)
+    ).first()
+
+    if payload.order_id is None or upper.startswith(("RCV-", "PO-", "MO-", "ORD-", "JOB-")):
+        order_clauses = [
+            func.upper(InboundOrder.receive_no) == upper,
+            func.upper(InboundOrder.reference_no) == upper,
+            func.upper(InboundOrder.supplier_doc_no) == upper,
+        ]
+        if matched_job is not None and matched_job.id is not None:
+            order_clauses.append(InboundOrder.production_order_id == matched_job.id)
         matching_orders = list(
             session.exec(
                 select(InboundOrder)
                 .where(
                     InboundOrder.is_cancelled == False,  # noqa: E712
-                    or_(
-                        func.upper(InboundOrder.receive_no) == upper,
-                        func.upper(InboundOrder.reference_no) == upper,
-                        func.upper(InboundOrder.supplier_doc_no) == upper,
-                    ),
+                    or_(*order_clauses),
                 )
                 .order_by(InboundOrder.id.desc())
             ).all()
@@ -937,6 +1084,13 @@ def resolve_inbound_scan(
                 (o for o in matching_orders if o.status in ("OPEN", "PARTIAL")),
                 matching_orders[0],
             )
+            chosen_job_no: Optional[str] = None
+            if chosen.production_order_id:
+                j_meta = _resolve_job_meta(session, [chosen.production_order_id]).get(
+                    chosen.production_order_id
+                )
+                if j_meta:
+                    chosen_job_no = j_meta[0]
             return InboundScanResolveRead(
                 match_type="ORDER",
                 normalized_code=upper,
@@ -944,6 +1098,8 @@ def resolve_inbound_scan(
                 receive_no=chosen.receive_no,
                 receive_type=chosen.receive_type,
                 order_status=chosen.status,
+                production_order_id=chosen.production_order_id,
+                job_no=chosen_job_no,
                 warehouse_id=chosen.warehouse_id,
                 message=f"พบใบรับสินค้า {chosen.receive_no}",
             )
@@ -1052,6 +1208,15 @@ def resolve_inbound_scan(
             remaining_qty=remaining_qty,
             category_mismatch=category_mismatch,
             message=msg,
+        )
+
+    if matched_job is not None and matched_job.id is not None:
+        return InboundScanResolveRead(
+            match_type="JOB",
+            normalized_code=matched_job.order_no,
+            production_order_id=matched_job.id,
+            job_no=matched_job.order_no,
+            message=f"พบใบงานผลิต {matched_job.order_no}",
         )
 
     return InboundScanResolveRead(

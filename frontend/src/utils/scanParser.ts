@@ -7,6 +7,7 @@ export interface ParsedScan {
   code: string;
   sku?: string;
   docNo?: string;
+  jobNo?: string;
   lot?: string;
   ana?: string;
   mfgDate?: string;
@@ -178,6 +179,10 @@ const KNOWN_KV_KEYS = new Set([
   'po',
   'mo',
   'rcv',
+  'job',
+  'job_no',
+  'job_id',
+  'order_no',
   'lot',
   'batch',
   'ana',
@@ -214,13 +219,14 @@ function mapRecordToParsed(
 
   const sku = str(['sku', 'code', 'barcode']);
   const docNo = str(['doc', 'rcv', 'po', 'mo']);
+  const jobNo = str(['job', 'job_no', 'job_id', 'order_no']);
   const lot = str(['lot', 'batch']);
   const ana = str(['ana']);
   const mfgDate = normalizeIsoDate(str(['mfg', 'mfg_date']));
   const expDate = normalizeIsoDate(str(['exp', 'exp_date']));
   const qty = normalizeScanQty(lowerMap['qty']);
   const unit = normalizeScanUnit(str(['unit', 'uom']));
-  const primary = sku || docNo || normalized;
+  const primary = sku || docNo || jobNo || normalized;
 
   return {
     raw,
@@ -229,6 +235,7 @@ function mapRecordToParsed(
     code: primary,
     sku,
     docNo,
+    jobNo,
     lot,
     ana,
     mfgDate,
@@ -307,15 +314,17 @@ export function parseScanPayload(rawInput: string): ParsedScan {
     }
   }
 
-  // 4. Document prefix (RCV- / PO- / MO-)
-  if (/^(RCV|PO|MO)-/i.test(normalized)) {
+  // 4. Document / Job prefix (RCV- / PO- / MO- / ORD- / JOB-)
+  if (/^(RCV|PO|MO|ORD|JOB)-/i.test(normalized)) {
     const docUpper = normalized.toUpperCase();
+    const isJob = /^(ORD|JOB)-/.test(docUpper);
     return {
       raw,
       normalized: docUpper,
       kind: 'DOC',
       code: docUpper,
       docNo: docUpper,
+      ...(isJob ? { jobNo: docUpper } : {}),
     };
   }
 

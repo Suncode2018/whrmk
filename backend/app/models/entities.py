@@ -303,6 +303,9 @@ class InboundOrder(SQLModel, table=True):
     supplier_id: Optional[int] = Field(
         default=None, foreign_key="suppliers.id", index=True
     )
+    production_order_id: Optional[int] = Field(
+        default=None, foreign_key="production_orders.id", index=True
+    )
     reference_no: str = Field(index=True, max_length=80)
     supplier_doc_no: Optional[str] = Field(default=None, index=True, max_length=80)
     document_date: date = Field(index=True)
