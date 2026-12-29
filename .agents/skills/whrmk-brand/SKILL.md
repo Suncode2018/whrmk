@@ -1,9 +1,8 @@
 ---
 name: whrmk-brand
 description: >-
-  คู่มืออัตลักษณ์แบรนด์และสไตล์ดีไซน์ (Brand Style & Design System) ของ WHRMK (แวร์เฮาส์รวยมั่งคั่ง / มั่งคั่งแล็บ)
-  ใช้ Skill นี้ทุกครั้งเมื่อออกแบบหรือแก้ไขหน้าจอ UI, สี, ฟอนต์, ป้ายสถานะ, รูปภาพสินค้า (Thumbnails),
-  ไอคอน, การ์ด/ตาราง และข้อความภาษาไทย–อังกฤษบนเว็บไซต์ WHRMK ให้เป็นไปในทิศทางเดียวกันทั้งระบบ
+  อัตลักษณ์แบรนด์และสไตล์ดีไซน์ WHRMK69 (3 ธีม Light/Blue/Dark, หมุดสี orange-500, ฟอนต์/tabular-nums, ป้าย PK, .owui-*, Thumbnails, และ Sidebar Collapsible Accordion)
+  ใช้เฉพาะเมื่อออกแบบหรือแก้ไขสี ธีม ฟอนต์ ป้ายสถานะ รูปสินค้า ไอคอน หรือเลย์เอาต์ Sidebar/การ์ด/ตาราง
 ---
 
 # WHRMK Brand Style & Design System

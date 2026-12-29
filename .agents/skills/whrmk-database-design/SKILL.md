@@ -1,6 +1,6 @@
 ---
 name: whrmk-database-design
-description: มาตรฐานการออกแบบฐานข้อมูลแบบ LEAN (Single Source of Truth, Additive Migration, Right-Sized Indexes, Soft-Disable) และความพร้อมสำหรับ SQLite (Local) ↔ PostgreSQL (Production) สำหรับระบบคลังสินค้า WHRMK69
+description: มาตรฐาน DB แบบ LEAN และ SQLite ↔ PostgreSQL (Single Source of Truth, Additive Migration, Indexes/Constraints, Soft-Disable) ใช้เฉพาะเมื่อแก้ไข entities.py, database.py, migration, หรือตั้งค่า PostgreSQL
 ---
 
 # WHRMK69 LEAN Database Design & SQLite ↔ PostgreSQL Readiness

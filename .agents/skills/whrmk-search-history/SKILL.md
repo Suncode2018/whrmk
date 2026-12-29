@@ -1,6 +1,6 @@
 ---
 name: whrmk-search-history
-description: มาตรฐานช่องค้นหา, ประวัติการค้นหา (ต้นแบบหน้าข้อมูลสินค้า: 1200ms pause, pin, 12 items), และการซิงค์ข้ามเครื่องผ่าน users.ui_preferences.search_history สำหรับระบบคลังสินค้า WHRMK69
+description: มาตรฐานช่องค้นหาและประวัติค้นหา (1200ms pause, pin, 12 items, ซิงค์ users.ui_preferences.search_history) ใช้เฉพาะเมื่อแก้ไข useSearchHistory, SearchHistoryDropdown หรือเพิ่ม search scope ใหม่
 ---
 
 # WHRMK69 Search UX & Server-Synced Search History

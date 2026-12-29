@@ -1,6 +1,6 @@
 ---
 name: whrmk-stock-safety
-description: มาตรฐานความปลอดภัยธุรกรรมสต็อก (Atomic Transaction, Locking, Movement Audit, DAMAGE Guard, Expired-Lot Block, qty_decimals) สำหรับระบบคลังสินค้า WHRMK69 (FastAPI + SQLModel)
+description: มาตรฐานความปลอดภัยธุรกรรมสต็อก (Atomic Lock, Movement Audit, DAMAGE Guard, Expired-Lot Block, qty_decimals) ใช้เฉพาะเมื่อแก้ไข stock_service.py, inbound.py, ธุรกรรมรับ-จ่าย-โอน-ปรับยอด หรือเงื่อนไขสต็อก
 ---
 
 # WHRMK69 Stock Safety & Movement Audit

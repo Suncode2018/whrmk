@@ -20,3 +20,22 @@ Treat real customer, supplier, product, stock, and shipment data in this reposit
    - `git diff --cached`
 4. Confirm local data files are ignored with `git check-ignore -v <path>` and are absent from the Git index.
 5. Do not bypass `.gitignore` with `git add -f`. If sensitive data is ever tracked accidentally, remove it from the index/history before pushing.
+
+---
+
+## Core Engineering & Fast-Verify Rules (Always-On · Tier 0)
+
+1. **LEAN Skill Budget (3-Tier Routing):** Load only **0–2** focused skills matching the current task (max **3** for major multi-layer features). Never load unrelated domain skills.
+   - Planning / Architecture / SDLC → `whrmk-lean-secure-design`
+   - UI colors / Themes (`Light/Blue/Dark`) / `orange-500` pins / `.owui-*` / Sidebar → `whrmk-brand`
+   - Models / Migrations / Indexes / PostgreSQL → `whrmk-database-design`
+   - Stock ledger / Inbound / `DAMAGE` guard / Expired-lot / `qty_decimals` → `whrmk-stock-safety`
+   - Search history (`useSearchHistory` / `SearchHistoryDropdown`) → `whrmk-search-history`
+   - `/pda/*` / `PdaLayout` / `deviceMode.ts` / `scanParser.ts` / `scan-resolve` → `whrmk-eob-pda`
+   - Auth / JWT / Google Login / RBAC / CORS / Punycode / CSP / Audit / CSV / Prod → `whrmk-security`
+2. **Fast Hands-Free Verify (Default):** After code edits, run automated checks only:
+   - Backend: `py_compile`, duplicate-route + escaped `.ilike()` audit, isolated in-memory SQLite (`StaticPool`) E2E (**never touch `backend/whrmk.db`**), read-only live `401` check when relevant.
+   - Frontend: XSS static scan (`0` hits), relevant unit check, `npm.cmd --prefix c:\code\whrmk\frontend run build` (`exit code 0`).
+   - Do **NOT** invoke `browser` subagent / `chrome_devtools` MCP automatically unless the user explicitly asks to preview or test in the browser.
+3. **Low-Friction Delivery:** Batch independent reads/edits/checks in parallel; never spawn competing `uvicorn`/`vite` daemons; never run `git commit` or `git push` (output a single-line `cmd` command with `&&` and `git --no-pager diff --cached --name-only`).
+4. **Hard Guardrails:** Zero XSS (`dangerouslySetInnerHTML`/`innerHTML`/`eval(`); server-side RBAC on every route (`require_permission`/`require_admin`); escape `%`, `_`, `\` in `.ilike(..., escape="\\")`; export CSV only via `exportToCsv()`; mutate `stock_balances` only through `stock_service.py`; never read/print `backend/.env`; display **`PK`** (not `PKG`) in UI.

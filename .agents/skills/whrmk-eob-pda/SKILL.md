@@ -1,6 +1,6 @@
 ---
 name: whrmk-eob-pda
-description: มาตรฐานหน้าจอ EOB (Handheld PDA) แยกเฉพาะจอเล็ก, ระบบ Login ตรวจจับอุปกรณ์อัตโนมัติ (Desktop vs EOB แบบไร้ปุ่มสลับ), Unified Scan Parser (Thai IME fix, QR/GS1/Doc/Bin/SKU) และมาตรการความปลอดภัยหน้างานสำหรับ WHRMK69
+description: มาตรฐานหน้าจอ EOB (Handheld PDA) แยกเฉพาะจอเล็ก, Login Auto-Detect (Desktop vs EOB), และ Unified Scan Parser ใช้เฉพาะเมื่อแก้ไข /pda/*, PdaLayout, deviceMode.ts, scanParser.ts หรือ scan-resolve
 ---
 
 # WHRMK69 EOB (PDA) UX, Auto-Detect Login & Scan Standards
