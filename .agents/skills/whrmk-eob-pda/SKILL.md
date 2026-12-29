@@ -7,6 +7,15 @@ description: มาตรฐานหน้าจอ EOB (Handheld PDA) แย�
 
 ใช้ Skill นี้ทุกครั้งเมื่อออกแบบ สร้าง แก้ไข หรือตรวจสอบหน้าจอ **EOB (Handheld PDA)** ใต้ `/pda/*`, ระบบตรวจจับอุปกรณ์ตอน Login, ตัวถอดรหัสสแกนบาร์โค้ด/QR (`scanParser.ts`), หรือ `POST /api/inbound/scan-resolve`
 
+## 0. กฎแบ่งขอบเขต EOB vs Desktop (EOB = งานเดินยิงหน้างานเท่านั้น)
+- **ห้ามทำทุกหน้าลง EOB:** เครื่อง EOB มีไว้สำหรับ *"เดินหน้างาน + ยิงสแกน + ยืนยันเร็วด้วยมือเดียว"* เท่านั้น
+- **ฝั่ง EOB (`/pda/*`):**
+  - ✅ ทำได้: **รับเข้า** *(เปิดใช้แล้ว)*, **จัดเก็บ (Putaway)**, **เบิกผลิต / จัดส่ง (Pick / Load)**, **โอนย้าย (Transfer)**, **เช็กของด่วน (Scan Lookup — อ่านอย่างเดียว)**, และ **ยิงนับสต็อกหน้างาน (Cycle Count Scan)**
+- **ฝั่ง Desktop เท่านั้น (ไม่สร้างหน้า EOB):**
+  - ❌ **ข้อมูลหลักทั้งหมด:** สินค้า, ผูก RM/PK, คู่ค้า, ลูกค้า, คลัง & ชั้นวาง, ผู้ใช้งาน/สิทธิ์
+  - ❌ **รายงาน & เอกสาร:** สรุปสถานะคลัง, งานค้างส่ง, ประวัติสต็อก (Ledger), Export CSV, สร้าง PO ยาวๆ, พิมพ์ใบเบิก/ใบส่งของ PDF
+  - ❌ **งานอนุมัติความเสี่ยงสูง:** ปรับยอด `ADJUSTMENT`, อนุมัติ/ตั้งสิทธิ์ผู้ใช้, และนำสินค้าออกจากโซน `DAMAGE` *(ให้ Admin ทำบนจอใหญ่เท่านั้น — ผู้ใช้กดปุ่ม `Desktop` บน Top Bar สลับกลับได้)*
+
 ## 1. Login Silent Auto-Detect (Desktop vs EOB)
 อ้างอิงจาก [deviceMode.ts](file:///c:/code/whrmk/frontend/src/utils/deviceMode.ts), [LoginPage.tsx](file:///c:/code/whrmk/frontend/src/pages/LoginPage.tsx), [App.tsx](file:///c:/code/whrmk/frontend/src/App.tsx), [AppLayout.tsx](file:///c:/code/whrmk/frontend/src/components/AppLayout.tsx), และ [PdaLayout.tsx](file:///c:/code/whrmk/frontend/src/components/PdaLayout.tsx):
 
