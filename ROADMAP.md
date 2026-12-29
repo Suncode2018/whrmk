@@ -31,6 +31,10 @@
        3. เปลี่ยนสถานะใบส่งเป็น `REVERSED` / `CANCELLED` พร้อมเก็บ `cancelled_by`, `cancelled_at`, `cancel_reason`, `reversal_transaction_id` (กันกดยกเลิกซ้ำด้วย `HTTP 409`) และบันทึก Audit Log **`DISPATCH_REVERSED`**
 3. **โอนย้ายข้ามคลัง 2 จังหวะ**
    - ต้นทางส่งออก → จุดพัก `RCV` คลังปลายทาง → จัดเก็บขึ้นชั้นวางปลายทาง
+4. **ต่อยอดกระบวนการรับเข้า (Inbound Enhancements — *รอดำเนินการ ⏳*)**
+   - **ถอย Process ใบรับเข้าสต็อกแล้ว (Admin-Only Receipt Reversal):** กรณีรับเข้าจุดพัก `RCV` แล้วพบว่าคีย์จำนวน/Lot ผิด ให้ Admin (`require_admin`) ถอยยอดได้แบบ **Immutable Reversal** ผ่าน `stock_service.py` พร้อม `request_id` Idempotency + บังคับ `reason` + Audit Log **`INBOUND_RECEIPT_REVERSED`** *(ตรวจก่อนว่ายอด Lot นั้นในจุดพักยังมีเหลือพอให้หักกลับ — ถ้าถูกย้าย/เบิกไปแล้วต้องบล็อก `HTTP 400` กันสต็อกติดลบ)* และย้อนสถานะใบรับ `COMPLETED → PARTIAL / OPEN`
+   - **พิมพ์ใบรับเข้า & สติกเกอร์ Lot / พาเลทหลังรับเข้า:** เพิ่มปุ่มพิมพ์ใบรับสินค้า (PDF) และสติกเกอร์ QR/Barcode ติดลัง/พาเลท (รูปแบบฟิลด์ `SKU|LOT|MFG|EXP|QTY` ตรงกับ `scanParser.ts`)
+   - **เชื่อมจัดเก็บ (`Putaway`) บน EOB (PDA) (`/pda/putaway`):** หลังตรวจรับครบใน `/pda/receiving/:orderId` ให้กดไปจัดเก็บต่อบนเครื่อง EOB ได้ทันทีโดยไม่ต้องสลับกลับหน้า Desktop (ยิงสินค้า/จุดพัก `RCV` → ยิง `Bin Code` ชั้นวางปลายทาง)
 
 ---
 
