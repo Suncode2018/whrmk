@@ -50,8 +50,24 @@ router = APIRouter(tags=["Inbound Receiving"])
 
 VALID_RECEIVE_TYPES = {"RM", "PKG", "SEMI", "FG"}
 VALID_SOURCE_MODES = {"EXISTING_PO", "NEW_PO", "PRODUCTION"}
+VALID_RECEIVE_CHANNELS = {"DESKTOP", "EOB"}
 RECEIVE_PREFIX_MAP = {"RM": "RM", "PKG": "PK", "SEMI": "SEMI", "FG": "FG"}
 BANGKOK_TZ = timezone(timedelta(hours=7))
+
+
+def _is_sqlite_session(session: Session) -> bool:
+    try:
+        bind = session.get_bind()
+        return bind.dialect.name == "sqlite"
+    except Exception:
+        return True
+
+
+def _is_rcv_location(loc: Location) -> bool:
+    return (
+        "RCV" in (loc.zone or "").upper()
+        or "RCV" in (loc.bin_code or "").upper()
+    )
 
 
 def _bangkok_today() -> date:
@@ -291,6 +307,7 @@ def _build_order_detail(
                 lot_number=r.lot_number,
                 mfg_date=r.mfg_date,
                 expiry_date=r.expiry_date,
+                receive_channel=getattr(r, "receive_channel", "DESKTOP") or "DESKTOP",
                 received_by=r.received_by,
                 received_by_name=usr.full_name if usr else "-",
                 received_at=r.received_at,
@@ -728,6 +745,11 @@ def create_inbound_order(
     elif smode == "EXISTING_PO":
         if not ref_no:
             raise HTTPException(status_code=400, detail="กรุณากรอกเลขที่ PO ที่มีอยู่")
+        if rtype == "PKG" and not sup_doc_no:
+            raise HTTPException(
+                status_code=400,
+                detail="รับบรรจุภัณฑ์ (PK) แบบมี PO กรุณากรอกเลขใบส่งสินค้า / ใบกำกับ",
+            )
     elif smode == "PRODUCTION":
         if not sup_doc_no:
             raise HTTPException(
@@ -737,6 +759,89 @@ def create_inbound_order(
             raise HTTPException(
                 status_code=400, detail="กรุณากรอกเลขใบสั่งผลิต (MO)"
             )
+
+    # Duplicate-line guard (PO: unique product_id; PRODUCTION: unique product_id+ana_no+production_lot_no)
+    seen_line_keys: set[object] = set()
+    for ln in payload.lines:
+        if smode == "PRODUCTION":
+            lkey: object = (
+                ln.product_id,
+                (ln.ana_no or "").strip().upper(),
+                (ln.production_lot_no or "").strip().upper(),
+            )
+            if lkey in seen_line_keys:
+                raise HTTPException(
+                    status_code=400,
+                    detail="พบรายการสินค้าและ ANA/Lot ซ้ำในใบรับเดียวกัน กรุณารวมจำนวนหรือแยก ANA/Lot",
+                )
+        else:
+            lkey = ln.product_id
+            if lkey in seen_line_keys:
+                raise HTTPException(
+                    status_code=400,
+                    detail="พบสินค้าซ้ำบรรทัดในใบรับ PO เดียวกัน กรุณารวมจำนวนให้อยู่ในบรรทัดเดียว",
+                )
+        seen_line_keys.add(lkey)
+
+    # Strict Idempotency guard (request_id + payload match)
+    req_id = (payload.request_id or "").strip() or None
+    if req_id:
+        existing_stmt = select(InboundOrder).where(InboundOrder.request_id == req_id)
+        if not _is_sqlite_session(session):
+            existing_stmt = existing_stmt.with_for_update()
+        existing_order = session.exec(existing_stmt).first()
+        if existing_order:
+            if existing_order.is_cancelled:
+                raise HTTPException(
+                    status_code=409,
+                    detail="ใบรับจากรหัสคำขอนี้ถูกยกเลิกแล้ว กรุณาสร้างรายการใหม่",
+                )
+            existing_lines = list(
+                session.exec(
+                    select(InboundOrderLine).where(
+                        InboundOrderLine.inbound_order_id == existing_order.id
+                    )
+                ).all()
+            )
+            canon_existing = sorted(
+                (
+                    l.product_id,
+                    round(l.ordered_qty, 4),
+                    0.0 if smode == "PRODUCTION" else round(l.unit_price, 4),
+                    (l.ana_no or "").strip(),
+                    (l.production_lot_no or "").strip(),
+                )
+                for l in existing_lines
+            )
+            canon_payload = sorted(
+                (
+                    l.product_id,
+                    round(l.ordered_qty, 4),
+                    0.0 if smode == "PRODUCTION" else round(l.unit_price, 4),
+                    (l.ana_no or "").strip(),
+                    (l.production_lot_no or "").strip(),
+                )
+                for l in payload.lines
+            )
+            expected_vat = 0.0 if smode == "PRODUCTION" else round(payload.vat_percent, 2)
+            expected_sup = supplier.id if supplier else None
+            header_mismatch = (
+                existing_order.receive_type != rtype
+                or existing_order.source_mode != smode
+                or existing_order.warehouse_id != payload.warehouse_id
+                or existing_order.supplier_id != expected_sup
+                or existing_order.production_order_id != payload.production_order_id
+                or (smode != "NEW_PO" and existing_order.reference_no != ref_no)
+                or (existing_order.supplier_doc_no or None) != sup_doc_no
+                or existing_order.document_date != payload.document_date
+                or round(existing_order.vat_percent, 2) != expected_vat
+            )
+            if header_mismatch or canon_existing != canon_payload:
+                raise HTTPException(
+                    status_code=409,
+                    detail="รหัสคำขอ (request_id) ถูกใช้กับใบรับข้อมูลอื่นแล้ว กรุณาตรวจสอบรายการเดิม",
+                )
+            return _build_order_detail(session, existing_order)
 
     # Validate products freely by category (no manufacturer-link table required)
     for idx, ln in enumerate(payload.lines, start=1):
@@ -778,6 +883,7 @@ def create_inbound_order(
     receive_no = _generate_receive_no(session, rtype)
     order = InboundOrder(
         receive_no=receive_no,
+        request_id=req_id,
         receive_type=rtype,
         source_mode=smode,
         warehouse_id=payload.warehouse_id,
@@ -853,21 +959,54 @@ def confirm_inbound_receive(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(require_permission("receiving", "create"))],
 ) -> InboundOrderDetailRead:
-    order = session.get(InboundOrder, order_id)
+    channel = (payload.receive_channel or "DESKTOP").strip().upper()
+    if channel not in VALID_RECEIVE_CHANNELS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"ช่องทางการรับไม่ถูกต้อง: {payload.receive_channel}",
+        )
+
+    is_sqlite = _is_sqlite_session(session)
+    order_stmt = select(InboundOrder).where(InboundOrder.id == order_id)
+    if not is_sqlite:
+        order_stmt = order_stmt.with_for_update()
+    order = session.exec(order_stmt).first()
     if not order:
         raise HTTPException(status_code=404, detail="ไม่พบใบรับสินค้านี้")
 
-    # Idempotency guard: if this RequestId was already processed, return current detail
+    line_stmt = select(InboundOrderLine).where(
+        InboundOrderLine.id == payload.line_id,
+        InboundOrderLine.inbound_order_id == order_id,
+    )
+    if not is_sqlite:
+        line_stmt = line_stmt.with_for_update()
+    line = session.exec(line_stmt).first()
+
+    # Idempotency guard (request_id + payload match)
+    req_id = payload.request_id.strip()
     existing_receipt = session.exec(
-        select(InboundReceipt).where(
-            InboundReceipt.request_id == payload.request_id.strip()
-        )
+        select(InboundReceipt).where(InboundReceipt.request_id == req_id)
     ).first()
     if existing_receipt:
-        if existing_receipt.inbound_order_id != order_id:
+        expected_raw_lot = (
+            line.production_lot_no
+            if line and order.source_mode == "PRODUCTION" and line.production_lot_no
+            else payload.lot_number
+        )
+        expected_lot = normalize_lot(expected_raw_lot)
+        mismatch = (
+            existing_receipt.inbound_order_id != order_id
+            or existing_receipt.line_id != payload.line_id
+            or existing_receipt.location_id != payload.location_id
+            or abs(round(existing_receipt.quantity, 4) - round(payload.quantity, 4)) > 1e-6
+            or (existing_receipt.lot_number or "-") != expected_lot
+            or existing_receipt.mfg_date != payload.mfg_date
+            or existing_receipt.expiry_date != payload.expiry_date
+        )
+        if mismatch:
             raise HTTPException(
                 status_code=409,
-                detail="Request ID นี้ถูกใช้งานในใบรับอื่นแล้ว กรุณาลองใหม่อีกครั้ง",
+                detail="รหัสคำขอนี้ถูกใช้กับข้อมูลรับสินค้าอื่นแล้ว กรุณาตรวจประวัติ",
             )
         return _build_order_detail(session, order)
 
@@ -876,8 +1015,7 @@ def confirm_inbound_receive(
     if order.status == "COMPLETED":
         raise HTTPException(status_code=400, detail="ใบรับนี้ตรวจรับครบแล้ว")
 
-    line = session.get(InboundOrderLine, payload.line_id)
-    if not line or line.inbound_order_id != order.id:
+    if not line:
         raise HTTPException(status_code=404, detail="ไม่พบรายการสินค้าในใบรับนี้")
 
     remaining = round(line.ordered_qty - line.received_qty, 4)
@@ -892,6 +1030,21 @@ def confirm_inbound_receive(
         raise HTTPException(
             status_code=400,
             detail="ตำแหน่งรับเข้าไม่ถูกต้องหรือไม่ได้อยู่ในคลังเดียวกับใบรับ",
+        )
+
+    # Strict RCV zone guard when warehouse has active RCV staging locations
+    wh_active_locs = list(
+        session.exec(
+            select(Location).where(
+                Location.warehouse_id == order.warehouse_id,
+                Location.is_active == True,  # noqa: E712
+            )
+        ).all()
+    )
+    if any(_is_rcv_location(wl) for wl in wh_active_locs) and not _is_rcv_location(loc):
+        raise HTTPException(
+            status_code=400,
+            detail="กรุณาเลือกตำแหน่งจุดพักรับเข้า (โซน RCV) ในคลังนี้เท่านั้น",
         )
 
     product = session.get(Product, line.product_id)
@@ -951,13 +1104,14 @@ def confirm_inbound_receive(
         InboundReceipt(
             inbound_order_id=order.id,  # type: ignore[arg-type]
             line_id=line.id,  # type: ignore[arg-type]
-            request_id=payload.request_id.strip(),
+            request_id=req_id,
             stock_transaction_id=tx_read.id,
             location_id=loc.id,  # type: ignore[arg-type]
             quantity=round(payload.quantity, 4),
             lot_number=lot_no,
             mfg_date=payload.mfg_date,
             expiry_date=payload.expiry_date,
+            receive_channel=channel,
             received_by=current_user.id,  # type: ignore[arg-type]
         )
     )
@@ -974,6 +1128,17 @@ def confirm_inbound_receive(
     order.updated_at = utc_now()
     session.commit()
     session.refresh(order)
+
+    log_security_event(
+        "INBOUND_RECEIVED",
+        actor=current_user.username,
+        client_ip=extract_client_ip(request),
+        target=order.receive_no,
+        detail=(
+            f"channel={channel} sku={product.sku} qty={round(payload.quantity, 4)} "
+            f"loc={loc.bin_code} lot={lot_no}"
+        ),
+    )
 
     return _build_order_detail(session, order)
 

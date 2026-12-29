@@ -735,6 +735,7 @@ class InboundOrderLineCreate(BaseModel):
 
 
 class InboundOrderCreate(BaseModel):
+    request_id: Optional[str] = Field(default=None, min_length=8, max_length=80)
     receive_type: str = Field(max_length=12)  # RM | PKG | SEMI | FG
     source_mode: str = Field(max_length=20)  # EXISTING_PO | NEW_PO | PRODUCTION
     warehouse_id: int
@@ -760,6 +761,7 @@ class InboundReceiveConfirm(BaseModel):
     mfg_date: Optional[date] = None
     expiry_date: Optional[date] = None
     note: Optional[str] = Field(default=None, max_length=300)
+    receive_channel: str = Field(default="DESKTOP", max_length=16)
 
 
 class InboundCancelRequest(BaseModel):
@@ -817,6 +819,7 @@ class InboundReceiptRead(BaseModel):
     lot_number: str
     mfg_date: Optional[date] = None
     expiry_date: Optional[date] = None
+    receive_channel: str = "DESKTOP"
     received_by: int
     received_by_name: str
     received_at: datetime

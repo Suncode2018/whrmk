@@ -339,6 +339,7 @@ const PdaReceiveListView: React.FC = () => {
   const [productionOrderId, setProductionOrderId] = useState<number>(0);
   const [referenceNo, setReferenceNo] = useState('');
   const [supplierDocNo, setSupplierDocNo] = useState('');
+  const [createRequestId, setCreateRequestId] = useState(makeUuid());
   const [draftLines, setDraftLines] = useState<DraftLine[]>([]);
   const [createUnitCode, setCreateUnitCode] = useState<ScanUnitCode>('BASE');
 
@@ -404,6 +405,7 @@ const PdaReceiveListView: React.FC = () => {
       apiFetch<InboundOrderDetail>('/api/inbound/orders', {
         method: 'POST',
         body: JSON.stringify({
+          request_id: createRequestId,
           receive_type: receiveType,
           source_mode: sourceMode,
           warehouse_id: warehouseId,
@@ -423,6 +425,7 @@ const PdaReceiveListView: React.FC = () => {
     onSuccess: (created) => {
       void qc.invalidateQueries({ queryKey: ['pda-inbound-list'] });
       void qc.invalidateQueries({ queryKey: ['inbound-orders'] });
+      setCreateRequestId(makeUuid());
       playScanFeedback('ok');
       navigate(`/pda/receiving/${created.id}`);
     },
@@ -607,7 +610,9 @@ const PdaReceiveListView: React.FC = () => {
       ? Boolean(referenceNo.trim() && supplierDocNo.trim())
       : sourceMode === 'NEW_PO'
       ? supplierId > 0 && draftLines.every((l) => l.unit_price > 0)
-      : supplierId > 0 && Boolean(referenceNo.trim())) &&
+      : supplierId > 0 &&
+        Boolean(referenceNo.trim()) &&
+        (receiveType !== 'PKG' || Boolean(supplierDocNo.trim()))) &&
     !createOrderMutation.isPending;
 
   return (
@@ -648,6 +653,7 @@ const PdaReceiveListView: React.FC = () => {
                     setReceiveType(pill.value);
                     setDraftLines([]);
                     setSearchText('');
+                    setCreateRequestId(makeUuid());
                   }}
                   className={`h-9 rounded-xl text-xs font-semibold transition-colors ${
                     active
@@ -904,12 +910,27 @@ const PdaReceiveListView: React.FC = () => {
 
               {sourceMode === 'PRODUCTION' && (
                 <label className="block">
-                  <span className="text-[11px] text-neutral-500">เลขใบส่งจากฝ่ายผลิต</span>
+                  <span className="text-[11px] text-neutral-500">เลขใบส่งจากฝ่ายผลิต *</span>
                   <input
                     type="text"
                     value={supplierDocNo}
                     onChange={(e) => setSupplierDocNo(e.target.value)}
                     placeholder="PD-202612-0001"
+                    className="owui-input mt-0.5 text-xs font-mono"
+                  />
+                </label>
+              )}
+
+              {receiveType === 'PKG' && sourceMode === 'EXISTING_PO' && (
+                <label className="block">
+                  <span className="text-[11px] text-neutral-500">
+                    เลขใบส่งสินค้า / ใบกำกับ (PK) *
+                  </span>
+                  <input
+                    type="text"
+                    value={supplierDocNo}
+                    onChange={(e) => setSupplierDocNo(e.target.value)}
+                    placeholder="INV-202612-0001"
                     className="owui-input mt-0.5 text-xs font-mono"
                   />
                 </label>
@@ -1250,6 +1271,7 @@ const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
       lot_number?: string;
       mfg_date?: string;
       expiry_date?: string;
+      receive_channel: 'EOB';
     }) =>
       apiFetch<InboundOrderDetail>(`/api/inbound/orders/${orderId}/receive`, {
         method: 'POST',
@@ -1537,6 +1559,7 @@ const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
       lot_number: activeDraft.lotNumber.trim() || undefined,
       mfg_date: activeDraft.mfgDate.trim() || undefined,
       expiry_date: activeDraft.expiryDate.trim() || undefined,
+      receive_channel: 'EOB',
     });
   };
 

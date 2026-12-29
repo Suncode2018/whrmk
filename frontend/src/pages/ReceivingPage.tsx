@@ -176,6 +176,7 @@ export const ReceivingPage: React.FC = () => {
   const [documentDate, setDocumentDate] = useState(todayIso());
   const [referenceNo, setReferenceNo] = useState('');
   const [productionOrderId, setProductionOrderId] = useState('');
+  const [createRequestId, setCreateRequestId] = useState(makeUuid());
   const [warehouseId, setWarehouseId] = useState('');
   const [vatPercent, setVatPercent] = useState('0');
   const [formulaCode, setFormulaCode] = useState('');
@@ -419,6 +420,7 @@ export const ReceivingPage: React.FC = () => {
     setDocumentDate(todayIso());
     setReferenceNo('');
     setProductionOrderId('');
+    setCreateRequestId(makeUuid());
     setVatPercent(formMode === 'NEW_PO' ? '7' : '0');
     setFormulaCode('');
     setFormulaName('');
@@ -452,6 +454,7 @@ export const ReceivingPage: React.FC = () => {
     setSupplierDocNo('');
     setDocumentDate(todayIso());
     setReferenceNo('');
+    setCreateRequestId(makeUuid());
     setVatPercent(mode === 'NEW_PO' ? '0' : '0');
     setFormulaCode('');
     setFormulaName('');
@@ -485,6 +488,27 @@ export const ReceivingPage: React.FC = () => {
       setFeedback({
         type: 'err',
         msg: 'โหมดสร้าง PO กรุณาระบุราคาต่อหน่วยมากกว่า 0',
+      });
+      return;
+    }
+
+    const dupLine =
+      formMode === 'PRODUCTION'
+        ? draftLines.some(
+            (ln) =>
+              ln.product_id === selectedProduct.id &&
+              ln.ana_no.trim().toUpperCase() === lineAnaNo.trim().toUpperCase() &&
+              ln.production_lot_no.trim().toUpperCase() ===
+                lineProdLotNo.trim().toUpperCase()
+          )
+        : draftLines.some((ln) => ln.product_id === selectedProduct.id);
+    if (dupLine) {
+      setFeedback({
+        type: 'err',
+        msg:
+          formMode === 'PRODUCTION'
+            ? `พบ ${selectedProduct.sku} และ ANA/Lot ซ้ำในใบรับเดียวกัน กรุณารวมจำนวนหรือแยก ANA/Lot`
+            : `พบสินค้า ${selectedProduct.sku} ซ้ำในใบรับ PO เดียวกัน กรุณารวมจำนวนไว้บรรทัดเดียว`,
       });
       return;
     }
@@ -530,6 +554,15 @@ export const ReceivingPage: React.FC = () => {
       if (formMode === 'EXISTING_PO' && !referenceNo.trim()) {
         throw new Error('กรุณากรอกเลขที่ PO ที่มีอยู่');
       }
+      if (
+        activeType === 'PKG' &&
+        formMode === 'EXISTING_PO' &&
+        !supplierDocNo.trim()
+      ) {
+        throw new Error(
+          'รับบรรจุภัณฑ์ (PK) แบบมี PO กรุณากรอกเลขใบส่งสินค้า / ใบกำกับ'
+        );
+      }
       if (formMode === 'PRODUCTION') {
         if (!supplierDocNo.trim()) {
           throw new Error('กรุณากรอกเลขที่เอกสารใบรับจากฝ่ายผลิต');
@@ -542,6 +575,7 @@ export const ReceivingPage: React.FC = () => {
       return apiFetch<InboundOrderDetail>('/api/inbound/orders', {
         method: 'POST',
         body: JSON.stringify({
+          request_id: createRequestId,
           receive_type: activeType,
           source_mode: formMode,
           warehouse_id: Number(warehouseId),
@@ -641,6 +675,7 @@ export const ReceivingPage: React.FC = () => {
           mfg_date: rcvMfgDate || null,
           expiry_date: rcvExpDate || null,
           note: rcvNote.trim() || null,
+          receive_channel: 'DESKTOP',
         }),
       });
     },
@@ -1255,6 +1290,7 @@ export const ReceivingPage: React.FC = () => {
                 <div>
                   <label className="block text-[11px] text-neutral-500 mb-1">
                     เลขใบส่งสินค้า / ใบกำกับ
+                    {activeType === 'PKG' && formMode === 'EXISTING_PO' ? ' *' : ''}
                   </label>
                   <input
                     type="text"
@@ -2372,8 +2408,19 @@ export const ReceivingPage: React.FC = () => {
                               )}
                             </td>
                             <td className="owui-table-td text-[11px] text-neutral-500">
-                              <div className="text-neutral-800 dark:text-neutral-200">
-                                {rc.received_by_name}
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="text-neutral-800 dark:text-neutral-200">
+                                  {rc.received_by_name}
+                                </span>
+                                <span
+                                  className={`inline-flex rounded px-1.5 py-0.5 text-[9.5px] font-medium ${
+                                    rc.receive_channel === 'EOB'
+                                      ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                                      : 'bg-neutral-200/80 text-neutral-600 dark:bg-white/10 dark:text-neutral-300'
+                                  }`}
+                                >
+                                  {rc.receive_channel === 'EOB' ? 'EOB' : 'Desktop'}
+                                </span>
                               </div>
                               <div>{formatDateTime(rc.received_at)}</div>
                             </td>

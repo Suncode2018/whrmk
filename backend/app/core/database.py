@@ -112,8 +112,8 @@ def _ensure_additive_migrations() -> None:
 
     if "inbound_orders" in tables:
         inb_cols = {col["name"] for col in inspector.get_columns("inbound_orders")}
-        if "production_order_id" not in inb_cols:
-            with engine.begin() as conn:
+        with engine.begin() as conn:
+            if "production_order_id" not in inb_cols:
                 conn.execute(
                     text("ALTER TABLE inbound_orders ADD COLUMN production_order_id INTEGER")
                 )
@@ -121,6 +121,27 @@ def _ensure_additive_migrations() -> None:
                     text(
                         "CREATE INDEX IF NOT EXISTS ix_inbound_orders_production_order_id "
                         "ON inbound_orders (production_order_id)"
+                    )
+                )
+            if "request_id" not in inb_cols:
+                conn.execute(
+                    text("ALTER TABLE inbound_orders ADD COLUMN request_id VARCHAR(80)")
+                )
+                conn.execute(
+                    text(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS uq_inbound_orders_request_id "
+                        "ON inbound_orders (request_id)"
+                    )
+                )
+
+    if "inbound_receipts" in tables:
+        rc_cols = {col["name"] for col in inspector.get_columns("inbound_receipts")}
+        if "receive_channel" not in rc_cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "ALTER TABLE inbound_receipts "
+                        "ADD COLUMN receive_channel VARCHAR(16) NOT NULL DEFAULT 'DESKTOP'"
                     )
                 )
 

@@ -543,6 +543,7 @@ export interface InboundReceiptRecord {
   lot_number: string;
   mfg_date: string | null;
   expiry_date: string | null;
+  receive_channel?: 'DESKTOP' | 'EOB' | string;
   received_by: number;
   received_by_name: string;
   received_at: string;

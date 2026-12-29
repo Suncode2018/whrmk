@@ -297,6 +297,7 @@ class InboundOrder(SQLModel, table=True):
 
     id: Optional[int] = Field(default=None, primary_key=True)
     receive_no: str = Field(index=True, unique=True, max_length=40)
+    request_id: Optional[str] = Field(default=None, index=True, unique=True, max_length=80)
     receive_type: str = Field(index=True, max_length=12)  # RM | PKG | SEMI | FG
     source_mode: str = Field(max_length=20)  # EXISTING_PO | NEW_PO | PRODUCTION
     warehouse_id: int = Field(foreign_key="warehouses.id", index=True)
@@ -354,5 +355,6 @@ class InboundReceipt(SQLModel, table=True):
     lot_number: str = Field(default="-", max_length=80)
     mfg_date: Optional[date] = Field(default=None)
     expiry_date: Optional[date] = Field(default=None)
+    receive_channel: str = Field(default="DESKTOP", max_length=16)
     received_by: int = Field(foreign_key="users.id")
     received_at: datetime = Field(default_factory=utc_now)
