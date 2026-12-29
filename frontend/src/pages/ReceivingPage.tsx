@@ -18,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Smartphone,
   Trash2,
   X,
 } from 'lucide-react';
@@ -856,6 +857,15 @@ export const ReceivingPage: React.FC = () => {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('/pda/receiving')}
+            className="owui-btn-secondary text-xs"
+            title="เปิดหน้าจอสำหรับเครื่องสแกน EOB (PDA)"
+          >
+            <Smartphone className="w-3.5 h-3.5" />
+            <span>โหมด EOB (PDA)</span>
+          </button>
           <button
             type="button"
             onClick={() => navigate('/putaway')}

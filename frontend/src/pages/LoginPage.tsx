@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Navigate } from 'react-router-dom';
-import { AlertCircle, FlaskConical, Lock, Mail, Moon, Sun, User as UserIcon } from 'lucide-react';
+import { Navigate, useLocation } from 'react-router-dom';
+import { AlertCircle, Droplet, FlaskConical, Lock, Mail, Moon, Sun, User as UserIcon } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import type { GoogleAuthConfig } from '../types';
+import { detectDeviceMode, resolvePostLoginPath } from '../utils/deviceMode';
 
 declare global {
   interface Window {
@@ -33,8 +34,9 @@ declare global {
 
 export const LoginPage: React.FC = () => {
   const isProd = import.meta.env.PROD;
-  const { user, login, loginWithGoogle, loginWithGoogleDevTest } = useAuth();
-  const { theme, toggleTheme } = useTheme();
+  const location = useLocation();
+  const { user, login, loginWithGoogle, loginWithGoogleDevTest, can, firstAllowedPath } = useAuth();
+  const { theme, setTheme } = useTheme();
   const googleBtnRef = useRef<HTMLDivElement>(null);
 
   const [username, setUsername] = useState(isProd ? '' : 'admin');
@@ -89,10 +91,14 @@ export const LoginPage: React.FC = () => {
           }
         },
       });
+      const btnWidth = Math.max(
+        220,
+        Math.min(320, (googleBtnRef.current.parentElement?.clientWidth || 320) - 4)
+      );
       window.google.accounts.id.renderButton(googleBtnRef.current, {
         theme: theme === 'dark' ? 'filled_black' : 'outline',
         size: 'large',
-        width: 320,
+        width: btnWidth,
         text: 'continue_with',
         shape: 'pill',
       });
@@ -119,7 +125,14 @@ export const LoginPage: React.FC = () => {
   }, [activeClientId, theme, loginWithGoogle]);
 
   if (user) {
-    return <Navigate to="/" replace />;
+    const fromState = (location.state as { from?: unknown } | null)?.from;
+    const target = resolvePostLoginPath({
+      from: fromState,
+      deviceMode: detectDeviceMode(),
+      firstAllowedPath,
+      canReceive: can('receiving', 'read'),
+    });
+    return <Navigate to={target} replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -148,17 +161,49 @@ export const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-white dark:bg-[#0d0d0d] px-4 py-6">
-      {/* Top Right Theme Switch */}
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={toggleTheme}
-          className="owui-btn-secondary rounded-full px-3 py-1.5 text-xs"
+    <div
+      className={`min-h-[100dvh] flex flex-col justify-between px-4 py-6 ${
+        theme === 'blue' ? 'bg-[#eef3f9]' : 'bg-white dark:bg-[#0d0d0d]'
+      }`}
+    >
+      {/* Top Right 3-Theme Switch */}
+      <div className="flex justify-end mb-4">
+        <div
+          className={`inline-flex items-center gap-0.5 rounded-full p-0.5 border ${
+            theme === 'blue'
+              ? 'bg-white border-slate-200'
+              : 'bg-neutral-100 dark:bg-[#1a1a1a] border-neutral-200/80 dark:border-white/10'
+          }`}
+          role="group"
+          aria-label="เลือกธีมหน้าจอ"
         >
-          {theme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-          <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
-        </button>
+          {(
+            [
+              { key: 'light', label: 'Light', icon: Sun },
+              { key: 'blue', label: 'Blue', icon: Droplet },
+              { key: 'dark', label: 'Dark', icon: Moon },
+            ] as const
+          ).map(({ key, label, icon: Icon }) => {
+            const active = theme === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setTheme(key)}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  active
+                    ? key === 'blue'
+                      ? 'bg-[#1a73e8] text-white'
+                      : 'bg-white dark:bg-neutral-800 text-neutral-900 dark:text-white shadow-sm'
+                    : 'text-neutral-500 dark:text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200'
+                }`}
+              >
+                <Icon className="w-3 h-3" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Centered Open WebUI Sign-in Card */}
@@ -197,6 +242,9 @@ export const LoginPage: React.FC = () => {
                 <input
                   type="text"
                   required
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  autoComplete="username"
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="เช่น admin หรือ staff"
@@ -214,6 +262,9 @@ export const LoginPage: React.FC = () => {
                 <input
                   type="password"
                   required
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"

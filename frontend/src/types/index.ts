@@ -606,3 +606,23 @@ export interface InboundOrderDetail extends InboundOrderListItem {
   receipts: InboundReceiptRecord[];
   staging_locations: InboundStagingLocation[];
 }
+
+export type InboundScanMatchType = 'ORDER' | 'LOCATION' | 'PRODUCT' | 'NOT_FOUND';
+
+export interface InboundScanResolveResponse {
+  match_type: InboundScanMatchType;
+  normalized_code: string;
+  order_id: number | null;
+  receive_no: string | null;
+  receive_type: InboundReceiveType | null;
+  order_status: InboundStatus | null;
+  location_id: number | null;
+  bin_code: string | null;
+  zone: string | null;
+  warehouse_id: number | null;
+  product: Product | null;
+  matched_line_id: number | null;
+  remaining_qty: number | null;
+  category_mismatch: boolean;
+  message: string;
+}

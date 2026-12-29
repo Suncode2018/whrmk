@@ -902,3 +902,28 @@ class InboundOrderDetailRead(BaseModel):
     lines: list[InboundOrderLineRead]
     receipts: list[InboundReceiptRead]
     staging_locations: list[InboundStagingLocationRead]
+
+
+class InboundScanResolveRequest(BaseModel):
+    raw_code: str = Field(min_length=1, max_length=512)
+    order_id: Optional[int] = None
+    warehouse_id: Optional[int] = None
+    receive_type: Optional[str] = Field(default=None, max_length=12)
+
+
+class InboundScanResolveRead(BaseModel):
+    match_type: str  # ORDER | LOCATION | PRODUCT | NOT_FOUND
+    normalized_code: str
+    order_id: Optional[int] = None
+    receive_no: Optional[str] = None
+    receive_type: Optional[str] = None
+    order_status: Optional[str] = None
+    location_id: Optional[int] = None
+    bin_code: Optional[str] = None
+    zone: Optional[str] = None
+    warehouse_id: Optional[int] = None
+    product: Optional[ProductRead] = None
+    matched_line_id: Optional[int] = None
+    remaining_qty: Optional[float] = None
+    category_mismatch: bool = False
+    message: str

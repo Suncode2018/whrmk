@@ -576,7 +576,10 @@ export const AppLayout: React.FC = () => {
             {!isCollapsed && (
               <button
                 type="button"
-                onClick={logout}
+                onClick={() => {
+                  logout();
+                  navigate('/login', { replace: true });
+                }}
                 title="ออกจากระบบ"
                 className="rounded-lg p-1.5 text-neutral-500 hover:text-red-500 hover:bg-red-500/10 transition-colors"
               >

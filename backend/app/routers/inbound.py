@@ -2,7 +2,8 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlmodel import Session, select
+from sqlalchemy import func
+from sqlmodel import Session, or_, select
 
 from app.core.audit import log_security_event
 from app.core.database import get_session
@@ -20,6 +21,7 @@ from app.models.entities import (
     Warehouse,
     utc_now,
 )
+from app.routers.products import build_products_read
 from app.schemas.api_schemas import (
     InboundCancelRequest,
     InboundOrderCreate,
@@ -29,6 +31,8 @@ from app.schemas.api_schemas import (
     InboundOrderListResponse,
     InboundReceiptRead,
     InboundReceiveConfirm,
+    InboundScanResolveRead,
+    InboundScanResolveRequest,
     InboundStagingLocationRead,
     StockTransactionCreate,
 )
@@ -882,3 +886,176 @@ def cancel_inbound_order(
     )
 
     return _build_order_detail(session, order)
+
+
+def _escape_like(term: str) -> str:
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+@router.post("/api/inbound/scan-resolve", response_model=InboundScanResolveRead)
+def resolve_inbound_scan(
+    payload: InboundScanResolveRequest,
+    session: Annotated[Session, Depends(get_session)],
+    _user: Annotated[User, Depends(require_permission("receiving", "read"))],
+) -> InboundScanResolveRead:
+    cleaned = payload.raw_code.strip()
+    if not cleaned:
+        return InboundScanResolveRead(
+            match_type="NOT_FOUND",
+            normalized_code="",
+            message="ไม่พบข้อความจากการสแกน",
+        )
+
+    upper = cleaned.upper()
+    lower = cleaned.lower()
+
+    active_order: Optional[InboundOrder] = None
+    target_wh_id: Optional[int] = payload.warehouse_id
+    if payload.order_id is not None:
+        active_order = session.get(InboundOrder, payload.order_id)
+        if active_order is not None:
+            target_wh_id = active_order.warehouse_id
+
+    # 1. Check ORDER (Document: RCV-, PO-, MO-, supplier_doc_no)
+    if payload.order_id is None or upper.startswith(("RCV-", "PO-", "MO-")):
+        matching_orders = list(
+            session.exec(
+                select(InboundOrder)
+                .where(
+                    InboundOrder.is_cancelled == False,  # noqa: E712
+                    or_(
+                        func.upper(InboundOrder.receive_no) == upper,
+                        func.upper(InboundOrder.reference_no) == upper,
+                        func.upper(InboundOrder.supplier_doc_no) == upper,
+                    ),
+                )
+                .order_by(InboundOrder.id.desc())
+            ).all()
+        )
+        if matching_orders:
+            chosen = next(
+                (o for o in matching_orders if o.status in ("OPEN", "PARTIAL")),
+                matching_orders[0],
+            )
+            return InboundScanResolveRead(
+                match_type="ORDER",
+                normalized_code=upper,
+                order_id=chosen.id,
+                receive_no=chosen.receive_no,
+                receive_type=chosen.receive_type,
+                order_status=chosen.status,
+                warehouse_id=chosen.warehouse_id,
+                message=f"พบใบรับสินค้า {chosen.receive_no}",
+            )
+
+    # 2. Check LOCATION (Bin Code)
+    loc_stmt = select(Location).where(
+        Location.is_active == True,  # noqa: E712
+        func.upper(Location.bin_code) == upper,
+    )
+    if target_wh_id is not None:
+        loc_stmt = loc_stmt.where(Location.warehouse_id == target_wh_id)
+    loc = session.exec(loc_stmt).first()
+    if loc:
+        return InboundScanResolveRead(
+            match_type="LOCATION",
+            normalized_code=loc.bin_code,
+            location_id=loc.id,
+            bin_code=loc.bin_code,
+            zone=loc.zone,
+            warehouse_id=loc.warehouse_id,
+            message=f"พบตำแหน่ง {loc.bin_code}",
+        )
+
+    # 3. Check PRODUCT (active only: barcode/sku -> nickname -> alt_codes exact token)
+    product = session.exec(
+        select(Product).where(
+            Product.is_active == True,  # noqa: E712
+            or_(
+                Product.barcode == cleaned,
+                Product.sku == upper,
+                Product.sku == cleaned,
+            ),
+        )
+    ).first()
+    if not product:
+        product = session.exec(
+            select(Product).where(
+                Product.is_active == True,  # noqa: E712
+                func.lower(Product.nickname) == lower,  # type: ignore[arg-type]
+            )
+        ).first()
+    if not product:
+        escaped = _escape_like(cleaned)
+        alt_candidates = session.exec(
+            select(Product).where(
+                Product.is_active == True,  # noqa: E712
+                Product.alt_codes.ilike(f"%{escaped}%", escape="\\"),  # type: ignore[union-attr]
+            )
+        ).all()
+        for cand in alt_candidates:
+            tokens = {
+                tok.strip().lower()
+                for tok in (cand.alt_codes or "").split(",")
+                if tok.strip()
+            }
+            if lower in tokens:
+                product = cand
+                break
+
+    if product:
+        prod_read = build_products_read(session, [product])[0]
+        check_rtype = (
+            active_order.receive_type
+            if active_order is not None
+            else (payload.receive_type.strip().upper() if payload.receive_type else None)
+        )
+        category_mismatch = bool(
+            check_rtype and not _matches_receive_type(product.item_type, check_rtype)
+        )
+        matched_line_id: Optional[int] = None
+        remaining_qty: Optional[float] = None
+        if active_order is not None and active_order.id is not None:
+            order_lines = list(
+                session.exec(
+                    select(InboundOrderLine)
+                    .where(
+                        InboundOrderLine.inbound_order_id == active_order.id,
+                        InboundOrderLine.product_id == product.id,
+                    )
+                    .order_by(InboundOrderLine.id)
+                ).all()
+            )
+            if order_lines:
+                chosen_line = next(
+                    (ln for ln in order_lines if ln.ordered_qty - ln.received_qty > 1e-6),
+                    order_lines[0],
+                )
+                matched_line_id = chosen_line.id
+                remaining_qty = max(
+                    0.0, round(chosen_line.ordered_qty - chosen_line.received_qty, 4)
+                )
+
+        if category_mismatch:
+            disp_type = "PK" if check_rtype == "PKG" else (check_rtype or "-")
+            msg = f"สินค้า {product.sku} ไม่อยู่ในหมวด {disp_type}"
+        elif active_order is not None and matched_line_id is None:
+            msg = f"ไม่พบสินค้า {product.sku} ในใบรับ {active_order.receive_no}"
+        else:
+            msg = f"พบสินค้า {product.sku} · {product.name}"
+
+        return InboundScanResolveRead(
+            match_type="PRODUCT",
+            normalized_code=product.sku,
+            product=prod_read,
+            matched_line_id=matched_line_id,
+            remaining_qty=remaining_qty,
+            category_mismatch=category_mismatch,
+            message=msg,
+        )
+
+    return InboundScanResolveRead(
+        match_type="NOT_FOUND",
+        normalized_code=cleaned,
+        message=f"ไม่พบรหัส '{cleaned}' ในระบบ",
+    )
