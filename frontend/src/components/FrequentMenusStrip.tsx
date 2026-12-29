@@ -9,7 +9,7 @@ import {
   RotateCcw,
   Unlock,
 } from 'lucide-react';
-import { MENU_GROUP_ORDER, NAV_ITEMS } from '../config/navItems';
+import { MENU_GROUP_ORDER, NAV_ITEMS, renderMenuLabel } from '../config/navItems';
 import { useAuth } from '../context/AuthContext';
 import {
   formatRelativeVisit,
@@ -228,7 +228,7 @@ export const MenuLauncherGrid: React.FC<MenuLauncherGridProps> = ({ summary }) =
             <Icon className="w-6 h-6" />
           </div>
           <div className="mt-3 text-[13px] font-semibold text-neutral-900 dark:text-neutral-100 leading-snug line-clamp-1">
-            {item.label}
+            {renderMenuLabel(item.label)}
           </div>
           <div className="mt-0.5 text-[11px] text-neutral-400 dark:text-neutral-500 line-clamp-1">
             {item.shortDesc}

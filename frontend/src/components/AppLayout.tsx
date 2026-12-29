@@ -17,7 +17,7 @@ import {
   Sun,
   Unlock,
 } from 'lucide-react';
-import { MENU_GROUP_ORDER, NAV_ITEMS, matchNavItem } from '../config/navItems';
+import { MENU_GROUP_ORDER, NAV_ITEMS, matchNavItem, renderMenuLabel } from '../config/navItems';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { recordMenuVisit, useFrequentMenus } from '../hooks/useFrequentMenus';
@@ -313,7 +313,7 @@ export const AppLayout: React.FC = () => {
                       >
                         <GripVertical className="w-3.5 h-3.5 text-orange-600/70 dark:text-orange-400/70 shrink-0" />
                         <Icon className="w-3.5 h-3.5 shrink-0 opacity-80" />
-                        <span className="truncate flex-1">{item.label}</span>
+                        <span className="truncate flex-1">{renderMenuLabel(item.label)}</span>
                         <div className="inline-flex items-center gap-0.5 shrink-0">
                           <button
                             type="button"
@@ -369,7 +369,7 @@ export const AppLayout: React.FC = () => {
                           <Icon className="w-4 h-4 shrink-0" />
                           {!isCollapsed && (
                             <>
-                              <span className="truncate">{item.label}</span>
+                              <span className="truncate">{renderMenuLabel(item.label)}</span>
                               {item.pinned && (
                                 <Pin
                                   className={`w-3 h-3 fill-current shrink-0 ml-auto ${
@@ -490,7 +490,7 @@ export const AppLayout: React.FC = () => {
                               {({ isActive }) => (
                                 <>
                                   <Icon className="w-4 h-4 shrink-0" />
-                                  <span className="truncate">{item.label}</span>
+                                  <span className="truncate">{renderMenuLabel(item.label)}</span>
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -639,7 +639,7 @@ export const AppLayout: React.FC = () => {
               <Menu className="w-5 h-5" />
             </button>
             <h1 className="text-sm md:text-base font-semibold text-neutral-900 dark:text-neutral-100 tracking-tight">
-              {currentPage}
+              {renderMenuLabel(currentPage)}
             </h1>
           </div>
 

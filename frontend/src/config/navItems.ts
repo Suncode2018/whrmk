@@ -249,3 +249,13 @@ export function matchNavItem(
   if (matches.length === 0) return undefined;
   return matches.sort((a, b) => b.to.length - a.to.length)[0];
 }
+
+export function renderMenuLabel(label: string): React.ReactNode {
+  if (!label.includes('RM/PK')) return label;
+  const parts = label.split(/(RM\/PK)/g);
+  return parts.map((part, idx) =>
+    part === 'RM/PK'
+      ? React.createElement('span', { key: idx, className: 'text-[0.8em]' }, part)
+      : part
+  );
+}
