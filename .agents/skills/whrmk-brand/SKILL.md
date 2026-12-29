@@ -59,6 +59,7 @@ description: >-
 - **ข้อความทั่วไป (`font-sans`):** `Inter`, `"Noto Sans Thai"`, `system-ui`, `sans-serif`
 - **รหัสอ้างอิง (`font-mono`):** `"JetBrains Mono"`, `ui-monospace`, monospace — **ต้องใช้กับ `SKU`, `Barcode`, `Bin Code`, `Lot Number`, `Doc No`, `Order No`, `@username` และ `email` ทุกจุด**
 - **ตัวเลขจำนวน & เงิน (`tabular-nums`):** **ต้องใส่คลาส `tabular-nums` กับตัวเลขสต็อก, ราคา, มูลค่า, KPI และเปอร์เซ็นต์ทุกจุด** เพื่อให้หลักตัวเลขตรงแนวเดียวกันในตาราง
+- **สมดุลตัวอักษรย่ออังกฤษในชื่อเมนูภาษาไทย:** ย่อ **`RM/PK`** ลง **20% (`text-[0.8em]`)** ผ่าน helper `renderMenuLabel()` ใน [navItems.ts](file:///c:/code/whrmk/frontend/src/config/navItems.ts) (ใช้ทั้ง Sidebar, หัวหน้า `currentPage` และการ์ดเมนู โดยคง string `item.label` เดิมสำหรับ `title` / `aria-label`)
 
 ---
 
