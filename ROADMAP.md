@@ -29,6 +29,12 @@
        1. สร้างเอกสาร **Reversal `INBOUND`** คืนสต็อกตาม `product_id` / `lot_number` / `mfg_date` / `expiry_date` เดิมเป๊ะ (เลือกปลายทางได้ระหว่าง **ของดี → จุดพัก `RCV` / ชั้นวางเดิม** หรือ **ของชำรุด → โซน `DAMAGE`**)
        2. ถอยยอด `shipped_qty` บน `PO / SO` → คำนวณ `เหลือค้างส่ง` ใหม่ และย้อนสถานะเอกสารอัตโนมัติ (`COMPLETED` → `PARTIAL` / `OPEN`)
        3. เปลี่ยนสถานะใบส่งเป็น `REVERSED` / `CANCELLED` พร้อมเก็บ `cancelled_by`, `cancelled_at`, `cancel_reason`, `reversal_transaction_id` (กันกดยกเลิกซ้ำด้วย `HTTP 409`) และบันทึก Audit Log **`DISPATCH_REVERSED`**
+   - **เชื่อมโยงงานจ้างผลิต (Outsource OEM · Direct Drop-Ship):** กรณีส่ง `Bulk + PK` ไปผู้รับจ้างผลิตแล้วส่งตรงลูกค้าปลายทางพร้อมรับคืนของเหลือหลังครบ `PO` ให้ดูรายละเอียดเต็มในหัวข้อ **Planned Backlog — PO-SO จ้างผลิต** ด้านล่าง
+   - **`PK` ขายให้ลูกค้าได้ (Sellable PK · Admin Config Only):**
+     - **ฐานข้อมูลแบบ LEAN:** เพิ่มคอลัมน์เดียว `products.is_sellable` (Additive Migration: `FG` ค่าเริ่มต้น `True`, `PK`/`RM`/`BULK`/`SEMI` ค่าเริ่มต้น `False` — ไม่เพิ่มตารางใหม่)
+     - **Admin-Only Config & RBAC:** เฉพาะ **Admin (`require_admin`)** เท่านั้นที่เปิด/ปิดสิทธิ์ **"ขายได้ / ขายไม่ได้"** บน `PK` รายตัวในหน้า `ข้อมูลสินค้า` (`/products`) พร้อมระบุราคาขาย (`selling_price`) — หาก Staff พยายามแก้ `is_sellable` ให้บล็อก `HTTP 403` และบันทึก Audit Log **`PRODUCT_SELLABLE_UPDATED`**
+     - **กฎการจัดส่ง & `PO / SO` Match:** หน้าจัดส่ง (`/dispatch`) และ `PO / SO` รองรับเฉพาะ `item_type == 'FG'` หรือ `item_type == 'PKG' AND is_sellable == True` (หากพยายามขาย/จัดส่ง `PK` ที่ยังไม่เปิดสิทธิ์ → Backend บล็อก `HTTP 400`)
+     - **Single Source of Truth & MRP:** ตัดสต็อกจาก `stock_balances` กองเดียวกันผ่าน `stock_service.py` (ยังคง `DAMAGE` Guard, Expired-Lot Block, `qty_decimals = 0`) เพื่อให้หน้า `แผนการผลิต` (`/production-plans`) เห็นสต็อก `PK` คงเหลือจริงแบบ Real-time หลังขายออก
 3. **โอนย้ายข้ามคลัง 2 จังหวะ**
    - ต้นทางส่งออก → จุดพัก `RCV` คลังปลายทาง → จัดเก็บขึ้นชั้นวางปลายทาง
 4. **ต่อยอดกระบวนการรับเข้า (Inbound Enhancements — *รอดำเนินการ ⏳*)**
@@ -53,6 +59,33 @@
 ## ระยะที่ 4 — งานภาคสนาม & ปิดยอดประจำปี *(รอดำเนินการ)*
 - **Handheld / Mobile Mode:** หน้าจอมือถือ 2-Screen No-Scroll ใช้ API ชุดเดียวกับ WHRMK69
 - **Annual Stocktake & Daily Export:** เทียบไฟล์ตรวจนับประจำปีกับยอดระบบแบบ Read-Only และส่งออก `.xlsx`
+
+---
+
+## Planned Backlog — PO-SO จ้างผลิต (Outsource OEM · Direct Drop-Ship · ปิดยอดรับคืน Bulk / PK / FG) *(ยังไม่ต้องสร้างตอนนี้ ⏳)*
+> **สถานะ:** บันทึกไว้ในแผนพัฒนาแล้ว — **ยังไม่เริ่มพัฒนา** จนกว่าจะสั่งเริ่มงาน
+
+- **หลักการคุมสต็อกแบบ LEAN (External Custody `SUBCON` Zone):**
+  - ใช้ตำแหน่งเสมือน `zone = "SUBCON"` (เช่น `SUBCON-<CODE>`) แทนการตัดสต็อกขาดทันที เพื่อแยกสต็อกที่ฝากไว้กับผู้รับจ้างผลิตออกจากสต็อกพร้อมใช้ในคลังเรา
+  - กรองโซน `SUBCON` ออกจาก MRP (`_load_mrp_stock_maps()`) และ `suggest_fefo_picks()` เช่นเดียวกับโซน `DAMAGE` แต่ยังติดตามยอดคงค้างราย Lot / EXP / `Job` ได้จริง
+- **ขั้นตอนที่ 1 — ส่งวัสดุ `Bulk + PK` ไปผู้รับจ้างผลิต (ออกใบส่งของชั่วคราว #1):**
+  - ทำ **`TRANSFER`** จากคลังเรา → Bin `SUBCON-<CODE>` ผูก `PO / SO` + `Job` (ยอดคลังหลักลดลงทันที แต่ยอดฝากผลิตที่ผู้รับจ้างผลิตแสดงชัดเจน)
+  - พิมพ์ **ใบส่งของชั่วคราว (ส่งวัสดุจ้างผลิต)** ระบุ Lot / MFG / EXP / จำนวน (`Bulk` ทศนิยม 4 ตำแหน่ง, `PK` จำนวนเต็ม)
+- **ขั้นตอนที่ 2 — ผู้รับจ้างผลิตได้ `FG` → ส่งตรงลูกค้าปลายทาง (Direct Drop-Ship · ออกใบส่งของชั่วคราว #2 โดยเรา):**
+  - รองรับแบ่งส่งหลายรอบ (`OPEN` → `PARTIAL` → `COMPLETED`) โดยเราเป็นผู้ออก **ใบส่งของชั่วคราวส่งลูกค้า** อ้างอิง `PO / SO` เดิม
+  - รันใน **1 Atomic Transaction (`stock_service.py` + `request_id` Idempotency)** เมื่อยืนยันส่งมอบจริง:
+    1. **ตัดใช้วัสดุ (`OUTBOUND` จาก `SUBCON`)**: คำนวณตาม BOM (`fg_qty × qty_per_fg`) หรือยอดใช้จริงที่ผู้รับจ้างแจ้ง
+    2. **บันทึกผลิตได้ FG (`INBOUND` เข้า `SUBCON`)**: เก็บ Lot / MFG / EXP จากผู้รับจ้างผลิต รองรับยอดผลิตเกินแผน (`Over-Yield`) โดยส่วนเกินคงค้างใน `SUBCON` รอส่งคืนเราตอนปิด PO
+    3. **ตัดส่งลูกค้า (`OUTBOUND` จาก `SUBCON`)**: อัปเดต `shipped_qty` และ `เหลือค้างส่ง = สั่ง - ส่งแล้ว` บน `PO / SO` อัตโนมัติ (กันส่งเกิน `PO / SO`; หากยกเลิกใบส่งให้ใช้ Admin-Only Immutable Reversal)
+- **ขั้นตอนที่ 3 — ปิดยอดหลังครบ PO & รับคืน `Bulk` / `PK` / `FG` ที่เหลือ (End-of-PO Reconciliation):**
+  - สูตรเทียบยอดอัตโนมัติรายรายการ: **`ควรเหลือคืน = ส่งไปทั้งหมด (Issued) − ใช้ผลิตตาม FG จริง (Consumed)`** เทียบกับ **`ส่งคืนจริง (Good + Damage)`** → คำนวณ **`ส่วนต่าง / สูญเสีย (Variance & Yield Loss %)`**
+  - **รับคืน 3 กลุ่มเข้าคลังเรา (`SUBCON-RET`):**
+    - **`Bulk` (RM/BULK) เหลือ:** ของดี → `TRANSFER` จาก `SUBCON` → จุดพัก `RCV` (รอ Putaway) · ของเสื่อม/หมดอายุ → `TRANSFER` เข้าโซน `DAMAGE` (ติด `DAMAGE Location Guard`) · สูญเสียติดถัง/ระเหย → ตัด `SCRAP/LOSS` พร้อม % Loss
+    - **`PK` (บรรจุภัณฑ์) เหลือ:** ของดี → `TRANSFER` → `RCV` (จำนวนเต็ม) · บุบ/พิมพ์เสีย → โซน `DAMAGE` หรือตัด `SCRAP`
+    - **`FG` ที่เหลือ / เกินแผน (`Over-Yield`):** รับคืนเข้าจุดพัก `RCV` คลังเราพร้อม Lot / MFG / EXP เพื่อเก็บเป็นสต็อกพร้อมขาย/สำรองเคลม (ใช้กฎรับ FG เกินแผน: บังคับระบุเหตุผล + เกิน `over_receive_pct` ต้อง Admin อนุมัติ)
+  - **เกณฑ์ความปลอดภัย & ปิดงานถาวร (`OUTSOURCE_RECONCILED`):**
+    - หาก `% Loss` เกินเพดานมาตรฐาน (เช่น Bulk `> 3%` หรือ PK `> 2%`) → บังคับระบุเหตุผลและต้อง **Admin (`require_admin`) อนุมัติ**
+    - ปิดงานได้เมื่อยอดคงค้างใน Bin `SUBCON` ของ `PO / Job` นั้นเป็น **`0` ทุกรายการ** + ล็อกเอกสาร + บันทึก Audit Log + ไม่ commit ข้อมูลลูกค้า/ผู้รับจ้างจริงขึ้น Git ([AGENTS.md](file:///c:/code/whrmk/AGENTS.md))
 
 ---
 
