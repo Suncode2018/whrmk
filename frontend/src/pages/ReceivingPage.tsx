@@ -164,9 +164,11 @@ export const ReceivingPage: React.FC = () => {
   const canCreate = can('receiving', 'create');
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const rawType = (searchParams.get('type') || 'RM').toUpperCase();
+  const rawType = (searchParams.get('type') || 'FG').toUpperCase();
   const activeType: InboundReceiveType =
-    rawType === 'PKG' || rawType === 'SEMI' || rawType === 'FG' ? rawType : 'RM';
+    rawType === 'RM' || rawType === 'PKG' || rawType === 'FG' ? rawType : 'FG';
+  const linkedJobParam = searchParams.get('job_id') || '';
+  const handledJobParamRef = useRef<string>('');
 
   // Stage 1 Creation Form State
   const [formMode, setFormMode] = useState<InboundSourceMode | null>(null);
@@ -279,6 +281,19 @@ export const ReceivingPage: React.FC = () => {
     }
   }, [warehouses, warehouseId]);
 
+  // Auto-open Stage 1 form when navigated from Production Plans (?type=...&job_id=...)
+  useEffect(() => {
+    if (!linkedJobParam || !canCreate) return;
+    const key = `${activeType}:${linkedJobParam}`;
+    if (handledJobParamRef.current === key) return;
+    handledJobParamRef.current = key;
+    const mode: InboundSourceMode = activeType === 'FG' ? 'PRODUCTION' : 'EXISTING_PO';
+    setFormMode(mode);
+    setProductionOrderId(linkedJobParam);
+    setCreateRequestId(makeUuid());
+    setFeedback(null);
+  }, [linkedJobParam, activeType, canCreate]);
+
   // Orders List Query
   const listQueryUrl = useMemo(() => {
     const p = new URLSearchParams();
@@ -335,6 +350,10 @@ export const ReceivingPage: React.FC = () => {
     const openLine = detail.lines.find((l) => l.remaining_qty > 0) || detail.lines[0];
     if (openLine) {
       setRcvLineId((prev) => {
+        const exists = detail.lines.find((l) => l.id === Number(prev));
+        if (detail.source_mode === 'PRODUCTION' && exists) {
+          return exists.id;
+        }
         const stillOpen = detail.lines.find(
           (l) => l.id === Number(prev) && l.remaining_qty > 0
         );
@@ -648,12 +667,21 @@ export const ReceivingPage: React.FC = () => {
           )
         );
       }
-      if (qty > selectedRcvLine.remaining_qty + 1e-6) {
+      const isProduction = detail.source_mode === 'PRODUCTION';
+      if (!isProduction && qty > selectedRcvLine.remaining_qty + 1e-6) {
         throw new Error(
           `จำนวนรับครั้งนี้ (${formatNumber(qty)}) เกินยอดคงค้าง (${formatNumber(
             selectedRcvLine.remaining_qty
           )})`
         );
+      }
+      const nextTotal = round4(selectedRcvLine.received_qty + qty);
+      if (
+        isProduction &&
+        nextTotal > selectedRcvLine.ordered_qty + 1e-6 &&
+        !rcvNote.trim()
+      ) {
+        throw new Error('การรับสินค้า FG เกินแผนผลิต กรุณาระบุหมายเหตุ/เหตุผลก่อนยืนยัน');
       }
       if (
         selectedRcvLine.track_lot_expiry &&
@@ -704,6 +732,28 @@ export const ReceivingPage: React.FC = () => {
       setRcvFeedback({
         type: 'err',
         msg: err instanceof Error ? err.message : 'ยืนยันรับเข้าไม่สำเร็จ',
+      });
+    },
+  });
+
+  // Close Order Mutation (permanent close for FG over-receive)
+  const closeOrderMutation = useMutation({
+    mutationFn: async (orderId: number) =>
+      apiFetch<InboundOrderDetail>(`/api/inbound/orders/${orderId}/close`, {
+        method: 'POST',
+      }),
+    onSuccess: (closed) => {
+      setRcvFeedback({
+        type: 'ok',
+        msg: `ปิดใบรับ ${closed.receive_no} ถาวรแล้ว`,
+      });
+      void qc.invalidateQueries({ queryKey: ['inbound-order-detail', closed.id] });
+      void qc.invalidateQueries({ queryKey: ['inbound-orders'] });
+    },
+    onError: (err) => {
+      setRcvFeedback({
+        type: 'err',
+        msg: err instanceof Error ? err.message : 'ไม่สามารถปิดใบรับได้',
       });
     },
   });
@@ -930,45 +980,8 @@ export const ReceivingPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Category Selector Groups (2 Groups · 4 Cards) */}
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-3">
-        <div className="lg:col-span-3 space-y-1.5">
-          <div className="text-[11px] font-medium text-neutral-400 px-0.5">
-            รับสินค้าตาม PO
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-            {(['RM', 'PKG', 'SEMI'] as InboundReceiveType[]).map((type) => {
-              const m = RECEIVE_TYPES_META[type];
-              const Icon = m.icon;
-              const isSelected = activeType === type;
-              return (
-                <button
-                  key={type}
-                  type="button"
-                  onClick={() => switchCategory(type)}
-                  className={`owui-card p-3.5 text-left transition-all ${
-                    isSelected
-                      ? 'wh-cat-active ring-2 ring-neutral-900/15 border-neutral-900/40 dark:ring-white/25 dark:border-white/40 bg-neutral-50/70 dark:bg-[#262626]'
-                      : 'hover:border-neutral-300 dark:hover:border-white/20'
-                  }`}
-                >
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${m.accentCls}`}
-                  >
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div className="mt-2.5 text-[13px] font-semibold text-neutral-900 dark:text-white">
-                    {m.cardTitle}
-                  </div>
-                  <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
-                    {m.cardDesc}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
+      {/* Category Selector Groups (2 Groups · 3 Cards) */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         <div className="space-y-1.5">
           <div className="text-[11px] font-medium text-neutral-400 px-0.5">
             รับจากการผลิต
@@ -1001,6 +1014,43 @@ export const ReceivingPage: React.FC = () => {
               </button>
             );
           })()}
+        </div>
+
+        <div className="lg:col-span-2 space-y-1.5">
+          <div className="text-[11px] font-medium text-neutral-400 px-0.5">
+            รับสินค้าตาม PO
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {(['RM', 'PKG'] as InboundReceiveType[]).map((type) => {
+              const m = RECEIVE_TYPES_META[type];
+              const Icon = m.icon;
+              const isSelected = activeType === type;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  onClick={() => switchCategory(type)}
+                  className={`owui-card p-3.5 text-left transition-all ${
+                    isSelected
+                      ? 'wh-cat-active ring-2 ring-neutral-900/15 border-neutral-900/40 dark:ring-white/25 dark:border-white/40 bg-neutral-50/70 dark:bg-[#262626]'
+                      : 'hover:border-neutral-300 dark:hover:border-white/20'
+                  }`}
+                >
+                  <div
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${m.accentCls}`}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <div className="mt-2.5 text-[13px] font-semibold text-neutral-900 dark:text-white">
+                    {m.cardTitle}
+                  </div>
+                  <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                    {m.cardDesc}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -1943,11 +1993,18 @@ export const ReceivingPage: React.FC = () => {
                         </div>
                       </td>
                       <td className="owui-table-td">
-                        <span
-                          className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium ${badge.cls}`}
-                        >
-                          {badge.label}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span
+                            className={`inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium ${badge.cls}`}
+                          >
+                            {badge.label}
+                          </span>
+                          {o.is_closed && (
+                            <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-medium bg-neutral-200/80 text-neutral-700 dark:bg-white/15 dark:text-neutral-200">
+                              ปิดรับถาวร
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="owui-table-td text-xs text-neutral-500 whitespace-nowrap">
                         {formatDateTime(o.created_at)}
@@ -2046,21 +2103,44 @@ export const ReceivingPage: React.FC = () => {
         maxWidth="max-w-3xl"
         footer={
           <div className="flex items-center justify-between gap-2">
-            {detail && detail.receipts.length > 0 ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setInspectOrderId(null);
-                  navigate('/putaway');
-                }}
-                className="owui-btn-secondary text-xs"
-              >
-                <span>ไปจัดเก็บขึ้นชั้นวาง</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            ) : (
-              <span />
-            )}
+            <div className="flex items-center gap-2">
+              {detail && detail.receipts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setInspectOrderId(null);
+                    navigate('/putaway');
+                  }}
+                  className="owui-btn-secondary text-xs"
+                >
+                  <span>ไปจัดเก็บขึ้นชั้นวาง</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+              {detail &&
+                !detail.is_cancelled &&
+                !detail.is_closed &&
+                canCreate &&
+                detail.source_mode === 'PRODUCTION' &&
+                detail.status === 'COMPLETED' && (
+                  <button
+                    type="button"
+                    disabled={closeOrderMutation.isPending}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `ยืนยันปิดใบรับ ${detail.receive_no} ถาวร? หลังปิดแล้วจะไม่สามารถรับ FG เพิ่มได้`
+                        )
+                      ) {
+                        closeOrderMutation.mutate(detail.id);
+                      }
+                    }}
+                    className="owui-btn-secondary text-xs"
+                  >
+                    <span>ปิดใบรับถาวร</span>
+                  </button>
+                )}
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -2111,13 +2191,20 @@ export const ReceivingPage: React.FC = () => {
                   <div className="text-neutral-500">หมายเหตุ: {detail.remark}</div>
                 )}
               </div>
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
-                  STATUS_BADGE[detail.is_cancelled ? 'CANCELLED' : detail.status].cls
-                }`}
-              >
-                {STATUS_BADGE[detail.is_cancelled ? 'CANCELLED' : detail.status].label}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${
+                    STATUS_BADGE[detail.is_cancelled ? 'CANCELLED' : detail.status].cls
+                  }`}
+                >
+                  {STATUS_BADGE[detail.is_cancelled ? 'CANCELLED' : detail.status].label}
+                </span>
+                {detail.is_closed && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-neutral-200/80 text-neutral-700 dark:bg-white/15 dark:text-neutral-200">
+                    ปิดรับถาวร
+                  </span>
+                )}
+              </div>
             </div>
 
             {rcvFeedback && (
@@ -2179,7 +2266,12 @@ export const ReceivingPage: React.FC = () => {
                         {formatNumber(ln.ordered_qty)} {ln.unit}
                       </td>
                       <td className="owui-table-td text-right text-xs tabular-nums text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-                        {formatNumber(ln.received_qty)}
+                        <div>{formatNumber(ln.received_qty)}</div>
+                        {(ln.over_qty || 0) > 0 && (
+                          <div className="inline-flex mt-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-medium">
+                            เกินแผน +{formatNumber(ln.over_qty || 0)}
+                          </div>
+                        )}
                       </td>
                       <td className="owui-table-td text-right text-xs tabular-nums font-semibold whitespace-nowrap">
                         {formatNumber(ln.remaining_qty)}
@@ -2190,15 +2282,65 @@ export const ReceivingPage: React.FC = () => {
               </table>
             </div>
 
-            {/* Actual Receive Form (OPEN / PARTIAL) */}
+            {/* Actual Receive Form (OPEN / PARTIAL, or COMPLETED PRODUCTION until closed) */}
             {!detail.is_cancelled &&
-              detail.status !== 'COMPLETED' &&
+              !detail.is_closed &&
+              (detail.status !== 'COMPLETED' || detail.source_mode === 'PRODUCTION') &&
               canCreate &&
-              selectedRcvLine && (
+              selectedRcvLine && (() => {
+                const isProdOrder = detail.source_mode === 'PRODUCTION';
+                const qtyNum = Number(rcvQty || 0);
+                const nextTotal = round4(
+                  selectedRcvLine.received_qty + (Number.isFinite(qtyNum) ? qtyNum : 0)
+                );
+                const projOverQty =
+                  isProdOrder && nextTotal > selectedRcvLine.ordered_qty + 1e-6
+                    ? round4(nextTotal - selectedRcvLine.ordered_qty)
+                    : 0;
+                const projOverPct =
+                  projOverQty > 0 && selectedRcvLine.ordered_qty > 0
+                    ? (projOverQty / selectedRcvLine.ordered_qty) * 100
+                    : 0;
+                const allowedPct = detail.over_receive_pct ?? 10;
+                const needsAdmin =
+                  isProdOrder &&
+                  projOverQty > 0 &&
+                  projOverPct > allowedPct + 1e-6 &&
+                  user?.role !== 'admin';
+                return (
                 <div className="rounded-xl border border-neutral-200/80 dark:border-white/[0.08] p-4 space-y-3">
-                  <div className="text-xs font-semibold text-neutral-900 dark:text-white">
-                    บันทึกการตรวจรับจริง (เข้าจุดพัก Staging)
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-neutral-900 dark:text-white">
+                      บันทึกการตรวจรับจริง (เข้าจุดพัก Staging)
+                    </div>
+                    {isProdOrder && (
+                      <span className="text-[10px] text-amber-700 dark:text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded-full tabular-nums">
+                        FG รับเกินแผนได้ +{formatNumber(allowedPct)}%
+                      </span>
+                    )}
                   </div>
+
+                  {projOverQty > 0 && (
+                    <div
+                      className={`rounded-xl border px-3 py-2 text-xs flex items-start gap-2 ${
+                        needsAdmin
+                          ? 'bg-red-500/10 border-red-500/30 text-red-700 dark:text-red-300'
+                          : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200'
+                      }`}
+                    >
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <div>
+                        ยอดรับรวมจะเกินแผน{' '}
+                        <span className="font-semibold tabular-nums">
+                          +{formatNumber(projOverQty)} {selectedRcvLine.unit} (+
+                          {projOverPct.toFixed(1)}%)
+                        </span>
+                        {needsAdmin
+                          ? ` — เกินเพดาน ${formatNumber(allowedPct)}% ต้องให้ผู้ดูแลระบบ (Admin) ยืนยัน`
+                          : ' — กรุณาระบุหมายเหตุ/เหตุผลก่อนยืนยัน'}
+                      </div>
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="sm:col-span-2">
@@ -2210,14 +2352,17 @@ export const ReceivingPage: React.FC = () => {
                         onChange={(e) => setRcvLineId(Number(e.target.value))}
                         className="owui-input text-xs"
                       >
-                        {detail.lines
-                          .filter((l) => l.remaining_qty > 0)
-                          .map((l) => (
-                            <option key={l.id} value={l.id}>
-                              {l.sku} — {l.product_nickname || l.product_name} · ค้าง{' '}
-                              {formatNumber(l.remaining_qty)} {l.unit}
-                            </option>
-                          ))}
+                        {(isProdOrder
+                          ? detail.lines
+                          : detail.lines.filter((l) => l.remaining_qty > 0)
+                        ).map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.sku} — {l.product_nickname || l.product_name} ·{' '}
+                            {l.remaining_qty > 0
+                              ? `ค้าง ${formatNumber(l.remaining_qty)} ${l.unit}`
+                              : `รับครบแล้ว (${formatNumber(l.received_qty)}/${formatNumber(l.ordered_qty)})`}
+                          </option>
+                        ))}
                       </select>
                     </div>
 
@@ -2245,7 +2390,7 @@ export const ReceivingPage: React.FC = () => {
                       <input
                         type="number"
                         min="0"
-                        max={selectedRcvLine.remaining_qty}
+                        max={isProdOrder ? undefined : selectedRcvLine.remaining_qty}
                         step={qtyStepForDecimals(getEffectiveQtyDecimals(selectedRcvLine))}
                         value={rcvQty}
                         onChange={(e) => setRcvQty(e.target.value)}
@@ -2328,13 +2473,17 @@ export const ReceivingPage: React.FC = () => {
 
                     <div className="sm:col-span-2">
                       <label className="block text-[11px] text-neutral-500 mb-1">
-                        หมายเหตุการตรวจรับ (ถ้ามี)
+                        หมายเหตุการตรวจรับ{projOverQty > 0 ? ' (บังคับเมื่อรับเกินแผน) *' : ' (ถ้ามี)'}
                       </label>
                       <input
                         type="text"
                         value={rcvNote}
                         onChange={(e) => setRcvNote(e.target.value)}
-                        placeholder="สภาพสินค้า / รายละเอียดเพิ่มเติม..."
+                        placeholder={
+                          projOverQty > 0
+                            ? 'ระบุสาเหตุที่ผลิตได้เกินแผน...'
+                            : 'สภาพสินค้า / รายละเอียดเพิ่มเติม...'
+                        }
                         className="owui-input text-xs"
                       />
                     </div>
@@ -2343,7 +2492,7 @@ export const ReceivingPage: React.FC = () => {
                   <div className="flex justify-end pt-1">
                     <button
                       type="button"
-                      disabled={confirmReceiveMutation.isPending}
+                      disabled={confirmReceiveMutation.isPending || needsAdmin}
                       onClick={() => confirmReceiveMutation.mutate()}
                       className="owui-btn-primary text-xs px-5"
                     >
@@ -2354,7 +2503,8 @@ export const ReceivingPage: React.FC = () => {
                     </button>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
             {/* Receipt History Collapsible */}
             <div className="rounded-xl border border-neutral-200/80 dark:border-white/[0.07] overflow-hidden">

@@ -112,6 +112,11 @@ def _ensure_additive_migrations() -> None:
 
     if "inbound_orders" in tables:
         inb_cols = {col["name"] for col in inspector.get_columns("inbound_orders")}
+        bool_default_sql = (
+            "INTEGER NOT NULL DEFAULT 0"
+            if is_sqlite
+            else "BOOLEAN NOT NULL DEFAULT FALSE"
+        )
         with engine.begin() as conn:
             if "production_order_id" not in inb_cols:
                 conn.execute(
@@ -131,6 +136,35 @@ def _ensure_additive_migrations() -> None:
                     text(
                         "CREATE UNIQUE INDEX IF NOT EXISTS uq_inbound_orders_request_id "
                         "ON inbound_orders (request_id)"
+                    )
+                )
+            if "is_closed" not in inb_cols:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE inbound_orders ADD COLUMN is_closed {bool_default_sql}"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_inbound_orders_is_closed "
+                        "ON inbound_orders (is_closed)"
+                    )
+                )
+
+    if "production_orders" in tables:
+        po_cols = {col["name"] for col in inspector.get_columns("production_orders")}
+        with engine.begin() as conn:
+            if "planned_start_date" not in po_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE production_orders ADD COLUMN planned_start_date DATE"
+                    )
+                )
+            if "over_receive_pct" not in po_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE production_orders "
+                        "ADD COLUMN over_receive_pct REAL NOT NULL DEFAULT 10.0"
                     )
                 )
 

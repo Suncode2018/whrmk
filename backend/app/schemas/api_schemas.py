@@ -599,7 +599,9 @@ class ProductionOrderCreate(BaseModel):
     subcontractor: Optional[str] = Field(default=None, max_length=120)
     rm_ready_date: Optional[date] = None
     pm_ready_date: Optional[date] = None
+    planned_start_date: Optional[date] = None
     due_date: Optional[date] = None
+    over_receive_pct: float = Field(default=10.0, ge=0.0, le=100.0)
     note: Optional[str] = Field(default=None, max_length=500)
 
 
@@ -616,7 +618,9 @@ class ProductionOrderUpdate(BaseModel):
     subcontractor: Optional[str] = Field(default=None, max_length=120)
     rm_ready_date: Optional[date] = None
     pm_ready_date: Optional[date] = None
+    planned_start_date: Optional[date] = None
     due_date: Optional[date] = None
+    over_receive_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
     note: Optional[str] = Field(default=None, max_length=500)
 
 
@@ -644,13 +648,113 @@ class ProductionOrderRead(BaseModel):
     subcontractor: Optional[str]
     rm_ready_date: Optional[date]
     pm_ready_date: Optional[date]
+    planned_start_date: Optional[date] = None
     due_date: Optional[date]
+    over_receive_pct: float = 10.0
     note: Optional[str]
     created_by: int
     created_by_name: str
     created_at: datetime
     updated_at: datetime
     milestones: list[ProductionMilestoneRead] = []
+
+
+# --- Production Plans (RM / PK / FG MRP) ---
+class ProductionPlanMaterialInput(BaseModel):
+    material_product_id: int
+    qty_per_fg: float = Field(gt=0.0, le=1_000_000.0)
+    waste_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    note: Optional[str] = Field(default=None, max_length=200)
+
+
+class ProductionPlanMaterialRead(BaseModel):
+    id: Optional[int] = None
+    material_product_id: int
+    sku: str
+    name: str
+    item_type: str
+    unit: str
+    qty_decimals: Optional[int] = None
+    effective_qty_decimals: int = 0
+    qty_per_fg: float
+    waste_pct: float
+    required_qty: float
+    on_hand_qty: float = 0.0
+    incoming_po_qty: float = 0.0
+    shortage_qty: float = 0.0
+    net_shortage_qty: float = 0.0
+    status: str = "READY"  # READY | INCOMING | SHORT
+    note: Optional[str] = None
+
+
+class ProductionPlanCreate(BaseModel):
+    order_no: Optional[str] = Field(default=None, max_length=40)
+    client_id: int
+    product_id: int
+    po_reference: Optional[str] = Field(default=None, max_length=80)
+    sales_channel: Optional[str] = Field(default=None, max_length=80)
+    target_qty: int = Field(gt=0, le=100_000_000)
+    priority: str = Field(default="NORMAL", max_length=20)
+    planned_start_date: Optional[date] = None
+    due_date: Optional[date] = None
+    over_receive_pct: float = Field(default=10.0, ge=0.0, le=100.0)
+    note: Optional[str] = Field(default=None, max_length=500)
+    materials: list[ProductionPlanMaterialInput] = Field(default_factory=list, max_length=200)
+
+
+class ProductionPlanMaterialsUpdate(BaseModel):
+    target_qty: Optional[int] = Field(default=None, gt=0, le=100_000_000)
+    planned_start_date: Optional[date] = None
+    due_date: Optional[date] = None
+    priority: Optional[str] = Field(default=None, max_length=20)
+    over_receive_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    po_reference: Optional[str] = Field(default=None, max_length=80)
+    note: Optional[str] = Field(default=None, max_length=500)
+    materials: list[ProductionPlanMaterialInput] = Field(default_factory=list, max_length=200)
+
+
+class ProductionPlanRead(BaseModel):
+    id: int
+    order_no: str
+    client_id: int
+    client_code: str
+    client_name: str
+    product_id: int
+    product_sku: str
+    product_name: str
+    product_unit: str
+    product_image_url: Optional[str] = None
+    po_reference: Optional[str] = None
+    sales_channel: Optional[str] = None
+    target_qty: int
+    delivered_qty: int
+    fg_received_qty: float = 0.0
+    fg_remaining_qty: float = 0.0
+    over_received_qty: float = 0.0
+    over_received_pct: float = 0.0
+    over_receive_pct: float = 10.0
+    stage: str
+    priority: str
+    planned_start_date: Optional[date] = None
+    due_date: Optional[date] = None
+    note: Optional[str] = None
+    has_materials: bool = False
+    is_bom_fallback: bool = False
+    rm_ready: bool = True
+    pk_ready: bool = True
+    readiness_status: str = "NO_BOM"  # READY | INCOMING | SHORT | NO_BOM
+    rm_total_count: int = 0
+    rm_ready_count: int = 0
+    pk_total_count: int = 0
+    pk_ready_count: int = 0
+    shortage_count: int = 0
+    linked_fg_order_count: int = 0
+    linked_po_count: int = 0
+    materials: list[ProductionPlanMaterialRead] = []
+    created_by: int
+    created_by_name: str
+    created_at: datetime
+    updated_at: datetime
 
 
 class DashboardSummary(BaseModel):
@@ -793,6 +897,7 @@ class InboundOrderLineRead(BaseModel):
     ordered_qty: float
     received_qty: float
     remaining_qty: float
+    over_qty: float = 0.0
     unit_price: float
     line_total: float
     ana_no: Optional[str] = None
@@ -857,6 +962,8 @@ class InboundOrderListItem(BaseModel):
     total_ordered_qty: float
     total_received_qty: float
     status: str
+    is_closed: bool = False
+    over_receive_pct: float = 10.0
     is_cancelled: bool
     can_cancel: bool
     cancel_block_reason: Optional[str] = None
@@ -900,6 +1007,8 @@ class InboundOrderDetailRead(BaseModel):
     production_sender: Optional[str] = None
     remark: Optional[str] = None
     status: str
+    is_closed: bool = False
+    over_receive_pct: float = 10.0
     is_cancelled: bool
     can_cancel: bool
     cancel_block_reason: Optional[str] = None

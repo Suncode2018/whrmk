@@ -406,6 +406,72 @@ export interface ProductionOrder {
   milestones: ProductionMilestone[];
 }
 
+export type ProductionPlanReadiness = 'READY' | 'INCOMING' | 'SHORT' | 'NO_BOM';
+
+export interface ProductionPlanMaterial {
+  id: number | null;
+  material_product_id: number;
+  sku: string;
+  name: string;
+  item_type: ItemType | string;
+  unit: string;
+  qty_decimals: number | null;
+  effective_qty_decimals: number;
+  qty_per_fg: number;
+  waste_pct: number;
+  required_qty: number;
+  on_hand_qty: number;
+  incoming_po_qty: number;
+  shortage_qty: number;
+  net_shortage_qty: number;
+  status: 'READY' | 'INCOMING' | 'SHORT';
+  note: string | null;
+}
+
+export interface ProductionPlan {
+  id: number;
+  order_no: string;
+  client_id: number;
+  client_code: string;
+  client_name: string;
+  product_id: number;
+  product_sku: string;
+  product_name: string;
+  product_unit: string;
+  product_image_url: string | null;
+  po_reference: string | null;
+  sales_channel: string | null;
+  target_qty: number;
+  delivered_qty: number;
+  fg_received_qty: number;
+  fg_remaining_qty: number;
+  over_received_qty: number;
+  over_received_pct: number;
+  over_receive_pct: number;
+  stage: OrderStage;
+  priority: OrderPriority;
+  planned_start_date: string | null;
+  due_date: string | null;
+  note: string | null;
+  has_materials: boolean;
+  is_bom_fallback: boolean;
+  rm_ready: boolean;
+  pk_ready: boolean;
+  readiness_status: ProductionPlanReadiness;
+  rm_total_count: number;
+  rm_ready_count: number;
+  pk_total_count: number;
+  pk_ready_count: number;
+  shortage_count: number;
+  linked_fg_order_count: number;
+  linked_po_count: number;
+  materials: ProductionPlanMaterial[];
+  created_by: number;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface DashboardSummary {
   total_products: number;
   total_units_in_stock: number;
@@ -517,6 +583,7 @@ export interface InboundOrderLine {
   ordered_qty: number;
   received_qty: number;
   remaining_qty: number;
+  over_qty?: number;
   unit_price: number;
   line_total: number;
   ana_no: string | null;
@@ -581,6 +648,8 @@ export interface InboundOrderListItem {
   total_ordered_qty: number;
   total_received_qty: number;
   status: InboundStatus;
+  is_closed?: boolean;
+  over_receive_pct?: number;
   is_cancelled: boolean;
   can_cancel: boolean;
   cancel_block_reason: string | null;

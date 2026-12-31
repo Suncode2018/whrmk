@@ -212,7 +212,9 @@ class ProductionOrder(SQLModel, table=True):
     subcontractor: Optional[str] = Field(default=None, max_length=120)
     rm_ready_date: Optional[date] = Field(default=None)
     pm_ready_date: Optional[date] = Field(default=None)
+    planned_start_date: Optional[date] = Field(default=None)
     due_date: Optional[date] = Field(default=None)
+    over_receive_pct: float = Field(default=10.0)
     note: Optional[str] = Field(default=None, max_length=500)
     created_by: int = Field(foreign_key="users.id", index=True)
     created_at: datetime = Field(default_factory=utc_now)
@@ -253,6 +255,27 @@ class ProductComponent(SQLModel, table=True):
     qty_per_fg: float = Field(default=1.0)
     note: Optional[str] = Field(default=None, max_length=200)
     created_by: Optional[int] = Field(default=None, foreign_key="users.id")
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class ProductionPlanMaterial(SQLModel, table=True):
+    __tablename__ = "production_plan_materials"
+    __table_args__ = (
+        UniqueConstraint(
+            "production_order_id",
+            "material_product_id",
+            name="uq_plan_material",
+        ),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    production_order_id: int = Field(foreign_key="production_orders.id", index=True)
+    material_product_id: int = Field(foreign_key="products.id", index=True)
+    qty_per_fg: float = Field(default=1.0)
+    waste_pct: float = Field(default=0.0)
+    required_qty: float = Field(default=0.0)
+    note: Optional[str] = Field(default=None, max_length=200)
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
@@ -318,6 +341,7 @@ class InboundOrder(SQLModel, table=True):
     status: str = Field(
         default="OPEN", index=True, max_length=20
     )  # OPEN | PARTIAL | COMPLETED | CANCELLED
+    is_closed: bool = Field(default=False, index=True)
     is_cancelled: bool = Field(default=False, index=True)
     cancelled_by: Optional[int] = Field(default=None, foreign_key="users.id")
     cancelled_at: Optional[datetime] = Field(default=None)

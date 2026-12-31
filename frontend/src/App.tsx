@@ -22,6 +22,7 @@ import { OperationsPage } from './pages/OperationsPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { PdaHomePage } from './pages/pda/PdaHomePage';
 import { PdaReceivingPage } from './pages/pda/PdaReceivingPage';
+import { ProductionPlansPage } from './pages/ProductionPlansPage';
 import { ProductsPage } from './pages/ProductsPage';
 import { ReceivingPage } from './pages/ReceivingPage';
 import { SuppliersPage } from './pages/SuppliersPage';
@@ -167,6 +168,14 @@ export const App: React.FC = () => {
                   element={
                     <RequireMenu menu="orders">
                       <OrdersPage />
+                    </RequireMenu>
+                  }
+                />
+                <Route
+                  path="/production-plans"
+                  element={
+                    <RequireMenu menu="orders">
+                      <ProductionPlansPage />
                     </RequireMenu>
                   }
                 />

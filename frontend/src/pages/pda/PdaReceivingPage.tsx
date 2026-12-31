@@ -48,10 +48,9 @@ import {
 } from '../../utils/scanParser';
 
 const RECEIVE_TYPE_PILLS: Array<{ value: InboundReceiveType; label: string }> = [
+  { value: 'FG', label: 'FG' },
   { value: 'RM', label: 'RM' },
   { value: 'PKG', label: 'PK' },
-  { value: 'SEMI', label: 'SEMI' },
-  { value: 'FG', label: 'FG' },
 ];
 
 const STATUS_BADGE: Record<InboundStatus, { label: string; cls: string }> = {
@@ -167,6 +166,7 @@ interface LineReceiveDraft {
   lotNumber: string;
   mfgDate: string;
   expiryDate: string;
+  note?: string;
   unitCode: ScanUnitCode;
   requestId: string;
 }
@@ -324,7 +324,7 @@ const PdaReceiveListView: React.FC = () => {
   const isBlue = theme === 'blue';
   const canCreate = can('receiving', 'create');
 
-  const [receiveType, setReceiveType] = useState<InboundReceiveType>('PKG');
+  const [receiveType, setReceiveType] = useState<InboundReceiveType>('FG');
   const [tab, setTab] = useState<'open' | 'today'>('open');
   const [searchText, setSearchText] = useState('');
   const [scanText, setScanText] = useState('');
@@ -333,7 +333,7 @@ const PdaReceiveListView: React.FC = () => {
   const [createMode, setCreateMode] = useState(false);
 
   // Create view states
-  const [sourceMode, setSourceMode] = useState<InboundSourceMode>('EXISTING_PO');
+  const [sourceMode, setSourceMode] = useState<InboundSourceMode>('PRODUCTION');
   const [warehouseId, setWarehouseId] = useState<number>(0);
   const [supplierId, setSupplierId] = useState<number>(0);
   const [productionOrderId, setProductionOrderId] = useState<number>(0);
@@ -642,7 +642,7 @@ const PdaReceiveListView: React.FC = () => {
             <ArrowLeft className="w-4 h-4" />
           </button>
 
-          <div className="grid grid-cols-4 gap-1 flex-1">
+          <div className="grid grid-cols-3 gap-1 flex-1">
             {RECEIVE_TYPE_PILLS.map((pill) => {
               const active = receiveType === pill.value;
               return (
@@ -1128,7 +1128,7 @@ const PdaReceiveListView: React.FC = () => {
 const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { can } = useAuth();
+  const { user, can } = useAuth();
   const { theme } = useTheme();
   const isBlue = theme === 'blue';
   const canCreate = can('receiving', 'create');
@@ -1271,6 +1271,7 @@ const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
       lot_number?: string;
       mfg_date?: string;
       expiry_date?: string;
+      note?: string;
       receive_channel: 'EOB';
     }) =>
       apiFetch<InboundOrderDetail>(`/api/inbound/orders/${orderId}/receive`, {
@@ -1402,7 +1403,7 @@ const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
           const curQty = Number(curDraft.qtyInput) || 0;
           const nextQty = round4(curQty + addBaseQty);
 
-          if (nextQty > matchedLine.remaining_qty + 1e-6) {
+          if (order.source_mode !== 'PRODUCTION' && nextQty > matchedLine.remaining_qty + 1e-6) {
             playScanFeedback('error');
             setFeedback({
               level: 'error',
@@ -1515,10 +1516,27 @@ const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
     activeUnits.find((u) => u.code === activeDraft?.unitCode) || activeUnits[0];
   const effDecimals = activeLine ? getEffectiveQtyDecimals(activeLine) : 0;
   const qtyNum = Number(activeDraft?.qtyInput || 0);
+  const isProduction = order.source_mode === 'PRODUCTION';
+  const isClosed = Boolean(order.is_closed);
   const precisionOk =
     qtyNum > 0 && Number.isFinite(qtyNum) && isValidQtyDecimals(qtyNum, effDecimals);
+  const projectedTotal =
+    activeLine !== null ? round4(activeLine.received_qty + (Number.isFinite(qtyNum) ? qtyNum : 0)) : 0;
+  const overQty =
+    isProduction && activeLine !== null && projectedTotal > activeLine.ordered_qty + 1e-6
+      ? round4(projectedTotal - activeLine.ordered_qty)
+      : 0;
+  const overPct =
+    overQty > 0 && activeLine && activeLine.ordered_qty > 0
+      ? (overQty / activeLine.ordered_qty) * 100
+      : 0;
+  const allowedOverPct = order.over_receive_pct ?? 10;
+  const isOverPlan = overQty > 0;
+  const overNeedsAdmin =
+    isOverPlan && overPct > allowedOverPct + 1e-6 && user?.role !== 'admin';
+  const overNoteOk = !isOverPlan || Boolean(activeDraft?.note?.trim());
   const withinRemaining =
-    activeLine !== null && qtyNum <= activeLine.remaining_qty + 1e-6;
+    isProduction || (activeLine !== null && qtyNum <= activeLine.remaining_qty + 1e-6);
   const lotRequired = Boolean(activeLine?.track_lot_expiry);
   const lotComplete =
     !lotRequired ||
@@ -1532,12 +1550,15 @@ const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
     canCreate &&
     isOnline &&
     !order.is_cancelled &&
-    order.status !== 'COMPLETED' &&
+    !isClosed &&
+    (order.status !== 'COMPLETED' || isProduction) &&
     Boolean(activeLine) &&
     Boolean(selectedLoc) &&
     qtyNum > 0 &&
     precisionOk &&
     withinRemaining &&
+    overNoteOk &&
+    !overNeedsAdmin &&
     lotComplete &&
     !receiveMutation.isPending;
 
@@ -1559,6 +1580,7 @@ const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
       lot_number: activeDraft.lotNumber.trim() || undefined,
       mfg_date: activeDraft.mfgDate.trim() || undefined,
       expiry_date: activeDraft.expiryDate.trim() || undefined,
+      note: activeDraft.note?.trim() || undefined,
       receive_channel: 'EOB',
     });
   };
@@ -1573,7 +1595,7 @@ const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
         : 1;
     const cur = Number(activeDraft.qtyInput) || 0;
     const next = Math.max(0, round4(cur + dir * stepBase));
-    if (next > activeLine.remaining_qty + 1e-6) {
+    if (!isProduction && next > activeLine.remaining_qty + 1e-6) {
       playScanFeedback('error');
       setFeedback({
         level: 'error',
@@ -1742,7 +1764,14 @@ const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
         {order.status === 'COMPLETED' && (
           <div className="owui-card p-4 border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200 space-y-2 text-center">
             <CheckCircle2 className="w-7 h-7 mx-auto text-emerald-500" />
-            <div className="text-sm font-semibold">ตรวจรับใบนี้ครบแล้ว</div>
+            <div className="text-sm font-semibold">
+              {isClosed ? 'ปิดใบรับนี้ถาวรแล้ว' : 'ตรวจรับใบนี้ครบแล้ว'}
+            </div>
+            {isProduction && !isClosed && (
+              <div className="text-[11px] opacity-90">
+                สามารถสแกนรับ FG เกินแผนผลิตเพิ่มได้ (ต้องระบุเหตุผล)
+              </div>
+            )}
             <div className="flex gap-2">
               <button
                 type="button"
@@ -1901,9 +1930,35 @@ const PdaReceiveDetailView: React.FC<{ orderId: number }> = ({ orderId }) => {
                 {formatQtyPrecisionError(qtyNum, effDecimals, 'จำนวนรับเข้า')}
               </div>
             )}
-            {qtyNum > activeLine.remaining_qty + 1e-6 && (
+            {!isProduction && qtyNum > activeLine.remaining_qty + 1e-6 && (
               <div className="text-[11px] text-red-600 dark:text-red-400">
                 จำนวนเกินยอดค้างรับ ({formatNumber(activeLine.remaining_qty)} {activeLine.unit})
+              </div>
+            )}
+            {isOverPlan && (
+              <div
+                className={`rounded-xl p-2.5 space-y-2 border ${
+                  overNeedsAdmin
+                    ? 'bg-red-500/10 border-red-500/35 text-red-700 dark:text-red-300'
+                    : 'bg-amber-500/10 border-amber-500/35 text-amber-800 dark:text-amber-200'
+                }`}
+              >
+                <div className="text-[11px] font-medium tabular-nums">
+                  รับเกินแผน +{formatNumber(overQty)} {activeLine.unit} (+
+                  {overPct.toFixed(1)}%)
+                  {overNeedsAdmin
+                    ? ` · เกินเพดาน ${formatNumber(allowedOverPct)}% ต้องให้ Admin อนุมัติ`
+                    : ' · กรุณาระบุเหตุผล'}
+                </div>
+                <input
+                  type="text"
+                  value={activeDraft.note || ''}
+                  onChange={(e) =>
+                    updateLineDraft(activeLine, { note: e.target.value })
+                  }
+                  placeholder="เหตุผลรับเกินแผนผลิต * (บังคับ)"
+                  className="owui-input py-2 text-xs bg-white dark:bg-[#171717]"
+                />
               </div>
             )}
 

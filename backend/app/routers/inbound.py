@@ -154,6 +154,16 @@ def _resolve_job_meta(
     }
 
 
+def _get_over_receive_pct(session: Session, order: InboundOrder) -> float:
+    if order.production_order_id:
+        job = session.get(ProductionOrder, order.production_order_id)
+        if job is not None:
+            val = getattr(job, "over_receive_pct", None)
+            if val is not None:
+                return float(val)
+    return 10.0
+
+
 def _build_order_detail(
     session: Session, order: InboundOrder
 ) -> InboundOrderDetailRead:
@@ -190,6 +200,7 @@ def _build_order_detail(
             line_map[ln.id] = ln
         p = prod_map.get(ln.product_id)
         rem = max(0.0, round(ln.ordered_qty - ln.received_qty, 4))
+        over_qty = max(0.0, round(ln.received_qty - ln.ordered_qty, 4))
         line_total = round(ln.ordered_qty * ln.unit_price, 4)
         subtotal += line_total
         total_received_qty += ln.received_qty
@@ -223,6 +234,7 @@ def _build_order_detail(
                 ordered_qty=ln.ordered_qty,
                 received_qty=ln.received_qty,
                 remaining_qty=rem,
+                over_qty=over_qty,
                 unit_price=ln.unit_price,
                 line_total=line_total,
                 ana_no=ln.ana_no,
@@ -387,6 +399,8 @@ def _build_order_detail(
         production_sender=order.production_sender,
         remark=order.remark,
         status=order.status,
+        is_closed=bool(getattr(order, "is_closed", False)),
+        over_receive_pct=_get_over_receive_pct(session, order),
         is_cancelled=order.is_cancelled,
         can_cancel=can_cancel,
         cancel_block_reason=cancel_block_reason,
@@ -515,6 +529,20 @@ def list_inbound_orders(
     job_map = _resolve_job_meta(
         session, [o.production_order_id for o in filtered if o.production_order_id]
     )
+    job_ids_for_pct = list({o.production_order_id for o in filtered if o.production_order_id})
+    job_over_pct_map: dict[int, float] = (
+        {
+            int(j.id): float(getattr(j, "over_receive_pct", 10.0) or 10.0)
+            for j in session.exec(
+                select(ProductionOrder).where(
+                    ProductionOrder.id.in_(job_ids_for_pct)  # type: ignore[union-attr]
+                )
+            ).all()
+            if j.id is not None
+        }
+        if job_ids_for_pct
+        else {}
+    )
 
     if q and q.strip():
         kw = q.strip().lower()
@@ -604,6 +632,12 @@ def list_inbound_orders(
                 total_ordered_qty=total_ordered,
                 total_received_qty=total_received,
                 status=o.status,
+                is_closed=bool(getattr(o, "is_closed", False)),
+                over_receive_pct=(
+                    job_over_pct_map.get(o.production_order_id, 10.0)
+                    if o.production_order_id
+                    else 10.0
+                ),
                 is_cancelled=o.is_cancelled,
                 can_cancel=can_cancel,
                 cancel_block_reason=block_reason,
@@ -1012,18 +1046,58 @@ def confirm_inbound_receive(
 
     if order.is_cancelled:
         raise HTTPException(status_code=400, detail="ใบรับนี้ถูกยกเลิกแล้ว ไม่สามารถตรวจรับได้")
-    if order.status == "COMPLETED":
-        raise HTTPException(status_code=400, detail="ใบรับนี้ตรวจรับครบแล้ว")
-
+    if bool(getattr(order, "is_closed", False)):
+        raise HTTPException(
+            status_code=400, detail="ใบรับนี้ถูกปิดถาวรแล้ว ไม่สามารถตรวจรับเพิ่มได้"
+        )
     if not line:
         raise HTTPException(status_code=404, detail="ไม่พบรายการสินค้าในใบรับนี้")
 
+    is_production = order.source_mode == "PRODUCTION"
     remaining = round(line.ordered_qty - line.received_qty, 4)
-    if payload.quantity > remaining + 1e-6:
-        raise HTTPException(
-            status_code=400,
-            detail=f"จำนวนที่รับ ({payload.quantity}) เกินยอดคงค้างตามเอกสาร ({remaining})",
+    new_total = round(line.received_qty + payload.quantity, 4)
+    over_qty = 0.0
+    over_pct = 0.0
+    allowed_over_pct = _get_over_receive_pct(session, order)
+
+    if not is_production:
+        if order.status == "COMPLETED":
+            raise HTTPException(status_code=400, detail="ใบรับนี้ตรวจรับครบแล้ว")
+        if payload.quantity > remaining + 1e-6:
+            raise HTTPException(
+                status_code=400,
+                detail=f"จำนวนที่รับ ({payload.quantity}) เกินยอดคงค้างตามเอกสาร ({remaining})",
+            )
+    elif new_total > line.ordered_qty + 1e-6:
+        over_qty = round(new_total - line.ordered_qty, 4)
+        over_pct = (
+            round((over_qty / line.ordered_qty) * 100.0, 2)
+            if line.ordered_qty > 0
+            else 100.0
         )
+        if not (payload.note and payload.note.strip()):
+            raise HTTPException(
+                status_code=400,
+                detail="การรับสินค้า FG เกินแผนผลิต กรุณาระบุหมายเหตุ/เหตุผลก่อนยืนยัน",
+            )
+        if over_pct > allowed_over_pct + 1e-6 and current_user.role != "admin":
+            log_security_event(
+                "INBOUND_OVER_RECEIVE_DENIED",
+                actor=current_user.username,
+                client_ip=extract_client_ip(request),
+                target=order.receive_no,
+                detail=(
+                    f"channel={channel} line={line.id} over_qty={over_qty} "
+                    f"over_pct={over_pct} allowed_pct={allowed_over_pct}"
+                ),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    f"ยอดเกินแผน +{over_pct:.1f}% เกินเพดานที่กำหนด ({allowed_over_pct:.1f}%) "
+                    "ต้องให้ผู้ดูแลระบบ (Admin) อนุมัติ"
+                ),
+            )
 
     loc = session.get(Location, payload.location_id)
     if not loc or not loc.is_active or loc.warehouse_id != order.warehouse_id:
@@ -1068,6 +1142,8 @@ def confirm_inbound_receive(
     note_parts = [f"[ตรวจรับ {order.receive_no}]"]
     if order.source_mode == "PRODUCTION" and line.ana_no:
         note_parts.append(f"ANA:{line.ana_no}")
+    if over_qty > 0:
+        note_parts.append(f"[รับเกินแผน +{over_qty} (+{over_pct:.1f}%)]")
     if payload.note and payload.note.strip():
         note_parts.append(payload.note.strip())
 
@@ -1137,7 +1213,60 @@ def confirm_inbound_receive(
         detail=(
             f"channel={channel} sku={product.sku} qty={round(payload.quantity, 4)} "
             f"loc={loc.bin_code} lot={lot_no}"
+            + (f" over_qty={over_qty} over_pct={over_pct}" if over_qty > 0 else "")
         ),
+    )
+    if over_qty > 0:
+        log_security_event(
+            "INBOUND_OVER_RECEIVED",
+            actor=current_user.username,
+            client_ip=extract_client_ip(request),
+            target=order.receive_no,
+            detail=(
+                f"channel={channel} sku={product.sku} role={current_user.role} "
+                f"ordered={line.ordered_qty} new_total={new_total} "
+                f"over_qty={over_qty} over_pct={over_pct} allowed={allowed_over_pct} "
+                f"note={(payload.note or '').strip()[:120]}"
+            ),
+        )
+
+    return _build_order_detail(session, order)
+
+
+@router.post(
+    "/api/inbound/orders/{order_id}/close",
+    response_model=InboundOrderDetailRead,
+)
+def close_inbound_order(
+    order_id: int,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    current_user: Annotated[User, Depends(require_permission("receiving", "create"))],
+) -> InboundOrderDetailRead:
+    is_sqlite = _is_sqlite_session(session)
+    stmt = select(InboundOrder).where(InboundOrder.id == order_id)
+    if not is_sqlite:
+        stmt = stmt.with_for_update()
+    order = session.exec(stmt).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="ไม่พบใบรับสินค้านี้")
+    if order.is_cancelled:
+        raise HTTPException(status_code=400, detail="ใบรับนี้ถูกยกเลิกไปแล้ว")
+    if bool(getattr(order, "is_closed", False)):
+        raise HTTPException(status_code=400, detail="ใบรับนี้ถูกปิดถาวรแล้ว")
+
+    order.is_closed = True
+    order.updated_at = utc_now()
+    session.add(order)
+    session.commit()
+    session.refresh(order)
+
+    log_security_event(
+        "INBOUND_ORDER_CLOSED",
+        actor=current_user.username,
+        client_ip=extract_client_ip(request),
+        target=order.receive_no,
+        detail=f"status={order.status}",
     )
 
     return _build_order_detail(session, order)
