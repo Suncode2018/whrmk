@@ -387,6 +387,8 @@ export interface ProductionOrder {
   units_per_box: number | null;
   boxes_per_carton: number | null;
   po_reference: string | null;
+  is_dummy_po?: boolean;
+  dummy_po_reference?: string | null;
   sales_channel: string | null;
   target_qty: number;
   delivered_qty: number;
@@ -440,6 +442,8 @@ export interface ProductionPlan {
   product_unit: string;
   product_image_url: string | null;
   po_reference: string | null;
+  is_dummy_po: boolean;
+  dummy_po_reference: string | null;
   sales_channel: string | null;
   target_qty: number;
   delivered_qty: number;
@@ -449,6 +453,7 @@ export interface ProductionPlan {
   over_received_pct: number;
   over_receive_pct: number;
   stage: OrderStage;
+  progress_pct: number;
   priority: OrderPriority;
   planned_start_date: string | null;
   due_date: string | null;
@@ -466,6 +471,7 @@ export interface ProductionPlan {
   linked_fg_order_count: number;
   linked_po_count: number;
   materials: ProductionPlanMaterial[];
+  milestones: ProductionMilestone[];
   created_by: number;
   created_by_name: string;
   created_at: string;

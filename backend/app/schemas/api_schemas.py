@@ -638,6 +638,8 @@ class ProductionOrderRead(BaseModel):
     units_per_box: Optional[int] = None
     boxes_per_carton: Optional[int] = None
     po_reference: Optional[str]
+    is_dummy_po: bool = False
+    dummy_po_reference: Optional[str] = None
     sales_channel: Optional[str]
     target_qty: int
     delivered_qty: int
@@ -692,6 +694,7 @@ class ProductionPlanCreate(BaseModel):
     client_id: int
     product_id: int
     po_reference: Optional[str] = Field(default=None, max_length=80)
+    is_dummy_po: bool = False
     sales_channel: Optional[str] = Field(default=None, max_length=80)
     target_qty: int = Field(gt=0, le=100_000_000)
     priority: str = Field(default="NORMAL", max_length=20)
@@ -700,6 +703,24 @@ class ProductionPlanCreate(BaseModel):
     over_receive_pct: float = Field(default=10.0, ge=0.0, le=100.0)
     note: Optional[str] = Field(default=None, max_length=500)
     materials: list[ProductionPlanMaterialInput] = Field(default_factory=list, max_length=200)
+
+
+class NextDummyPoRead(BaseModel):
+    prefix: str
+    dummy_po: str
+
+
+class ProductionPlanReplacePoRequest(BaseModel):
+    real_po_reference: str = Field(min_length=1, max_length=80)
+    reason: Optional[str] = Field(default=None, max_length=300)
+
+
+class ProductionPlanProgressCreate(BaseModel):
+    stage: Optional[str] = Field(default=None, max_length=30)
+    title: str = Field(min_length=1, max_length=150)
+    milestone_date: Optional[date] = None
+    qty: Optional[int] = Field(default=None, ge=0, le=100_000_000)
+    note: Optional[str] = Field(default=None, max_length=300)
 
 
 class ProductionPlanMaterialsUpdate(BaseModel):
@@ -725,6 +746,8 @@ class ProductionPlanRead(BaseModel):
     product_unit: str
     product_image_url: Optional[str] = None
     po_reference: Optional[str] = None
+    is_dummy_po: bool = False
+    dummy_po_reference: Optional[str] = None
     sales_channel: Optional[str] = None
     target_qty: int
     delivered_qty: int
@@ -734,6 +757,7 @@ class ProductionPlanRead(BaseModel):
     over_received_pct: float = 0.0
     over_receive_pct: float = 10.0
     stage: str
+    progress_pct: int = 0
     priority: str
     planned_start_date: Optional[date] = None
     due_date: Optional[date] = None
@@ -751,6 +775,7 @@ class ProductionPlanRead(BaseModel):
     linked_fg_order_count: int = 0
     linked_po_count: int = 0
     materials: list[ProductionPlanMaterialRead] = []
+    milestones: list[ProductionMilestoneRead] = []
     created_by: int
     created_by_name: str
     created_at: datetime

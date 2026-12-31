@@ -23,6 +23,7 @@ from app.models.entities import (
     User,
 )
 from app.schemas.api_schemas import (
+    NextDummyPoRead,
     ProductionMilestoneCreate,
     ProductionMilestoneRead,
     ProductionOrderCreate,
@@ -32,7 +33,9 @@ from app.schemas.api_schemas import (
     ProductionPlanMaterialInput,
     ProductionPlanMaterialRead,
     ProductionPlanMaterialsUpdate,
+    ProductionPlanProgressCreate,
     ProductionPlanRead,
+    ProductionPlanReplacePoRequest,
 )
 from app.services.stock_service import get_effective_qty_decimals
 
@@ -133,6 +136,8 @@ def build_order_read(session: Session, order: ProductionOrder) -> ProductionOrde
         units_per_box=product.units_per_box if product else None,
         boxes_per_carton=product.boxes_per_carton if product else None,
         po_reference=order.po_reference,
+        is_dummy_po=bool(getattr(order, "is_dummy_po", False)),
+        dummy_po_reference=getattr(order, "dummy_po_reference", None),
         sales_channel=order.sales_channel,
         target_qty=order.target_qty,
         delivered_qty=order.delivered_qty,
@@ -236,7 +241,9 @@ def create_order(
         order_no=order_no,
         client_id=payload.client_id,
         product_id=payload.product_id,
-        po_reference=(payload.po_reference or "").strip() or None,
+        po_reference=po_ref,
+        is_dummy_po=is_dummy,
+        dummy_po_reference=dummy_ref,
         sales_channel=(payload.sales_channel or "").strip() or None,
         target_qty=payload.target_qty,
         delivered_qty=payload.delivered_qty,
@@ -445,6 +452,49 @@ def add_order_milestone(
 # =============================================================================
 
 
+STAGE_PROGRESS_PCT: dict[str, int] = {
+    "BACKLOG": 5,
+    "RM_WAIT": 10,
+    "PM_WAIT": 15,
+    "WEIGHING": 30,
+    "MIXING": 45,
+    "MICRO_QC": 60,
+    "PACKING": 75,
+    "READY_TO_SHIP": 90,
+    "PARTIAL_SHIPPED": 95,
+    "COMPLETED": 100,
+}
+
+
+def _generate_dummy_po(session: Session, prefix: str = "DPO") -> str:
+    pfx = (prefix or "DPO").strip().upper()
+    if pfx not in ("DPO", "DSO"):
+        raise HTTPException(
+            status_code=400, detail="คำนำหน้า Dummy PO/SO ต้องเป็น DPO หรือ DSO เท่านั้น"
+        )
+    ym = datetime.now(timezone.utc).strftime("%Y%m")
+    base = f"{pfx}-{ym}-"
+    rows = session.exec(
+        select(ProductionOrder.po_reference, ProductionOrder.dummy_po_reference).where(
+            or_(
+                ProductionOrder.po_reference.startswith(base),  # type: ignore[union-attr]
+                ProductionOrder.dummy_po_reference.startswith(base),  # type: ignore[union-attr]
+            )
+        )
+    ).all()
+    max_seq = 0
+    for po_ref, dum_ref in rows:
+        for val in (po_ref, dum_ref):
+            if val and val.startswith(base):
+                try:
+                    num = int(val.split("-")[-1])
+                    if num > max_seq:
+                        max_seq = num
+                except ValueError:
+                    continue
+    return f"{base}{max_seq + 1:04d}"
+
+
 def _is_damage_location(loc: Location) -> bool:
     zone_up = (loc.zone or "").upper()
     bin_up = (loc.bin_code or "").upper()
@@ -610,6 +660,7 @@ def _build_plan_read(
     user_map: Optional[dict[int, User]] = None,
     fg_received_map: Optional[dict[int, float]] = None,
     linked_counts_map: Optional[dict[int, tuple[int, int]]] = None,
+    milestones_map: Optional[dict[int, list[ProductionMilestoneRead]]] = None,
 ) -> ProductionPlanRead:
     oid = order.id or 0
     client = (
@@ -752,6 +803,45 @@ def _build_plan_read(
         else 0.0
     )
 
+    if milestones_map is not None:
+        milestones = milestones_map.get(oid, [])
+    else:
+        raw_ms = list(
+            session.exec(
+                select(ProductionMilestone)
+                .where(ProductionMilestone.order_id == oid)
+                .order_by(ProductionMilestone.milestone_date.desc(), ProductionMilestone.id.desc())  # type: ignore[union-attr]
+            ).all()
+        )
+        ms_user_cache: dict[int, str] = {}
+        milestones = []
+        for ms in raw_ms:
+            if ms.created_by not in ms_user_cache:
+                u = (
+                    user_map.get(ms.created_by)
+                    if user_map is not None
+                    else session.get(User, ms.created_by)
+                )
+                ms_user_cache[ms.created_by] = u.full_name if u else "System"
+            milestones.append(
+                ProductionMilestoneRead(
+                    id=ms.id,  # type: ignore[arg-type]
+                    order_id=ms.order_id,
+                    title=ms.title,
+                    stage=ms.stage,
+                    milestone_date=ms.milestone_date,
+                    qty=ms.qty,
+                    note=ms.note,
+                    created_by=ms.created_by,
+                    created_by_name=ms_user_cache[ms.created_by],
+                    created_at=ms.created_at,
+                )
+            )
+
+    progress_pct = STAGE_PROGRESS_PCT.get(order.stage, 5)
+    if order.stage != "COMPLETED" and order.target_qty > 0 and fg_received >= float(order.target_qty):
+        progress_pct = max(progress_pct, 90)
+
     return ProductionPlanRead(
         id=oid,
         order_no=order.order_no,
@@ -764,6 +854,8 @@ def _build_plan_read(
         product_unit=fg_prod.unit if fg_prod else "ชิ้น",
         product_image_url=fg_prod.image_url if fg_prod else None,
         po_reference=order.po_reference,
+        is_dummy_po=bool(getattr(order, "is_dummy_po", False)),
+        dummy_po_reference=getattr(order, "dummy_po_reference", None),
         sales_channel=order.sales_channel,
         target_qty=order.target_qty,
         delivered_qty=order.delivered_qty,
@@ -773,6 +865,7 @@ def _build_plan_read(
         over_received_pct=over_pct,
         over_receive_pct=float(getattr(order, "over_receive_pct", 10.0) or 10.0),
         stage=order.stage,
+        progress_pct=progress_pct,
         priority=order.priority,
         planned_start_date=getattr(order, "planned_start_date", None),
         due_date=order.due_date,
@@ -790,11 +883,26 @@ def _build_plan_read(
         linked_fg_order_count=fg_cnt,
         linked_po_count=po_cnt,
         materials=mat_reads,
+        milestones=milestones,
         created_by=order.created_by,
         created_by_name=creator.full_name if creator else "System",
         created_at=order.created_at,
         updated_at=order.updated_at,
     )
+
+
+@router.get("/api/production-plans/next-dummy-po", response_model=NextDummyPoRead)
+def get_next_dummy_po(
+    session: Annotated[Session, Depends(get_session)],
+    _user: Annotated[User, Depends(require_permission("orders", "read"))],
+    prefix: str = Query(default="DPO", max_length=10),
+) -> NextDummyPoRead:
+    pfx = (prefix or "DPO").strip().upper()
+    if pfx not in ("DPO", "DSO"):
+        raise HTTPException(
+            status_code=400, detail="คำนำหน้า Dummy PO/SO ต้องเป็น DPO หรือ DSO เท่านั้น"
+        )
+    return NextDummyPoRead(prefix=pfx, dummy_po=_generate_dummy_po(session, pfx))
 
 
 @router.get("/api/production-plans/bom-preview", response_model=list[ProductionPlanMaterialRead])
@@ -859,10 +967,13 @@ def list_production_plans(
     q: Optional[str] = Query(default=None, max_length=120),
     readiness: Optional[str] = Query(default=None, max_length=20),
     include_completed: bool = Query(default=False),
+    dummy_po_only: bool = Query(default=False),
 ) -> list[ProductionPlanRead]:
     stmt = select(ProductionOrder)
     if not include_completed:
         stmt = stmt.where(ProductionOrder.stage != "COMPLETED")
+    if dummy_po_only:
+        stmt = stmt.where(ProductionOrder.is_dummy_po == True)  # noqa: E712
 
     if q and q.strip():
         tokens = [tok for tok in q.strip().split() if tok][:MAX_SEARCH_TOKENS]
@@ -892,6 +1003,7 @@ def list_production_plans(
             clauses = [
                 ProductionOrder.order_no.ilike(escaped, escape="\\"),  # type: ignore[attr-defined]
                 ProductionOrder.po_reference.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
+                ProductionOrder.dummy_po_reference.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
                 ProductionOrder.note.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
             ]
             if matched_client_ids:
@@ -962,13 +1074,38 @@ def list_production_plans(
         ).all()
         if c.id is not None
     }
+    raw_ms_all = list(
+        session.exec(
+            select(ProductionMilestone)
+            .where(ProductionMilestone.order_id.in_(order_ids))  # type: ignore[union-attr]
+            .order_by(ProductionMilestone.milestone_date.desc(), ProductionMilestone.id.desc())  # type: ignore[union-attr]
+        ).all()
+    )
+    all_user_ids = list(set(user_ids) | {ms.created_by for ms in raw_ms_all})
     user_map = {
         u.id: u
         for u in session.exec(
-            select(User).where(User.id.in_(user_ids))  # type: ignore[union-attr]
+            select(User).where(User.id.in_(all_user_ids))  # type: ignore[union-attr]
         ).all()
         if u.id is not None
     }
+    milestones_map: dict[int, list[ProductionMilestoneRead]] = {}
+    for ms in raw_ms_all:
+        usr = user_map.get(ms.created_by)
+        milestones_map.setdefault(ms.order_id, []).append(
+            ProductionMilestoneRead(
+                id=ms.id,  # type: ignore[arg-type]
+                order_id=ms.order_id,
+                title=ms.title,
+                stage=ms.stage,
+                milestone_date=ms.milestone_date,
+                qty=ms.qty,
+                note=ms.note,
+                created_by=ms.created_by,
+                created_by_name=usr.full_name if usr else "System",
+                created_at=ms.created_at,
+            )
+        )
 
     on_hand_map, incoming_po_map = _load_mrp_stock_maps(session, list(all_mat_ids))
 
@@ -1024,6 +1161,7 @@ def list_production_plans(
             user_map=user_map,
             fg_received_map=fg_received_map,
             linked_counts_map=linked_counts_map,
+            milestones_map=milestones_map,
         )
         for o in orders
     ]
@@ -1052,6 +1190,27 @@ def create_production_plan(
     priority = payload.priority.strip().upper()
     if priority not in VALID_PRIORITIES:
         raise HTTPException(status_code=400, detail=f"ระดับความเร่งด่วนไม่ถูกต้อง: {priority}")
+
+    if payload.is_dummy_po:
+        po_ref = (payload.po_reference or "").strip().upper() or _generate_dummy_po(
+            session, "DPO"
+        )
+        is_dummy = True
+        dummy_ref: Optional[str] = po_ref
+    else:
+        po_ref = (payload.po_reference or "").strip()
+        if not po_ref:
+            raise HTTPException(
+                status_code=400,
+                detail="กรุณาระบุเลข PO / SO จาก ERP หรือเลือกใช้เลข Dummy ชั่วคราว",
+            )
+        if po_ref.upper().startswith(("DPO-", "DSO-")):
+            raise HTTPException(
+                status_code=400,
+                detail="เลขที่ขึ้นต้นด้วย DPO-/DSO- สงวนไว้สำหรับโหมด Dummy PO/SO กรุณาติ๊กเลือกใช้เลข Dummy",
+            )
+        is_dummy = False
+        dummy_ref = None
 
     order_no = (payload.order_no or "").strip().upper() or generate_order_no(session)
     if session.exec(
@@ -1094,7 +1253,9 @@ def create_production_plan(
         order_no=order_no,
         client_id=payload.client_id,
         product_id=payload.product_id,
-        po_reference=(payload.po_reference or "").strip() or None,
+        po_reference=po_ref,
+        is_dummy_po=is_dummy,
+        dummy_po_reference=dummy_ref,
         sales_channel=(payload.sales_channel or "").strip() or None,
         target_qty=payload.target_qty,
         delivered_qty=0,
@@ -1129,6 +1290,16 @@ def create_production_plan(
             )
         )
 
+    session.add(
+        ProductionMilestone(
+            order_id=order.id,  # type: ignore[arg-type]
+            title=f"สร้างแผนผลิต ({'Dummy ' if is_dummy else 'PO/SO '}{po_ref})",
+            stage=stage,
+            milestone_date=date.today(),
+            created_by=current_user.id,  # type: ignore[arg-type]
+        )
+    )
+
     session.commit()
     session.refresh(order)
 
@@ -1138,11 +1309,180 @@ def create_production_plan(
         client_ip=extract_client_ip(request),
         target=order.order_no,
         detail=(
-            f"sku={fg_prod.sku},target={order.target_qty},"
+            f"sku={fg_prod.sku},po={po_ref},dummy={is_dummy},target={order.target_qty},"
             f"over_pct={order.over_receive_pct},mats={len(resolved_mats)},stage={order.stage}"
         ),
     )
 
+    return _build_plan_read(
+        session=session,
+        order=order,
+        on_hand_map=on_hand_map,
+        incoming_po_map=incoming_po_map,
+    )
+
+
+@router.post(
+    "/api/production-plans/{plan_id}/replace-po",
+    response_model=ProductionPlanRead,
+)
+def replace_production_plan_po(
+    plan_id: int,
+    payload: ProductionPlanReplacePoRequest,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    current_user: Annotated[User, Depends(require_permission("orders", "update"))],
+) -> ProductionPlanRead:
+    order = session.get(ProductionOrder, plan_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="ไม่พบแผนการผลิตนี้")
+
+    real_po = payload.real_po_reference.strip()
+    if not real_po:
+        raise HTTPException(status_code=400, detail="กรุณาระบุเลข PO / SO จริงจาก ERP")
+    if real_po.upper().startswith(("DPO-", "DSO-")):
+        raise HTTPException(
+            status_code=400,
+            detail="เลข PO / SO จริงต้องไม่ขึ้นต้นด้วย DPO- หรือ DSO-",
+        )
+
+    reason = (payload.reason or "").strip() or None
+    currently_dummy = bool(getattr(order, "is_dummy_po", False))
+    if not currently_dummy:
+        if current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="เลข PO/SO จริงถูกผูกแล้ว เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่แก้ไขซ้ำได้",
+            )
+        if not reason:
+            raise HTTPException(
+                status_code=400, detail="กรุณาระบุเหตุผลในการแก้ไขเลข PO/SO จริง"
+            )
+
+    old_po = order.po_reference or "-"
+    if currently_dummy and not order.dummy_po_reference:
+        order.dummy_po_reference = order.po_reference
+    order.po_reference = real_po
+    order.is_dummy_po = False
+    order.updated_at = datetime.now(timezone.utc)
+    session.add(order)
+    session.add(
+        ProductionMilestone(
+            order_id=plan_id,
+            title=f"เปลี่ยนเลข PO/SO: {old_po} → {real_po}",
+            stage=order.stage,
+            milestone_date=date.today(),
+            note=reason,
+            created_by=current_user.id,  # type: ignore[arg-type]
+        )
+    )
+    session.commit()
+    session.refresh(order)
+
+    log_security_event(
+        "PRODUCTION_PLAN_PO_REPLACED",
+        actor=current_user.username,
+        client_ip=extract_client_ip(request),
+        target=order.order_no,
+        detail=f"old={old_po},new={real_po},was_dummy={currently_dummy},reason={reason or '-'}",
+    )
+
+    plan_mats = list(
+        session.exec(
+            select(ProductionPlanMaterial).where(
+                ProductionPlanMaterial.production_order_id == plan_id
+            )
+        ).all()
+    )
+    mat_ids = [pm.material_product_id for pm in plan_mats]
+    if not mat_ids:
+        mat_ids = [
+            c.component_product_id
+            for c in session.exec(
+                select(ProductComponent).where(
+                    ProductComponent.fg_product_id == order.product_id
+                )
+            ).all()
+        ]
+    on_hand_map, incoming_po_map = _load_mrp_stock_maps(session, mat_ids)
+    return _build_plan_read(
+        session=session,
+        order=order,
+        on_hand_map=on_hand_map,
+        incoming_po_map=incoming_po_map,
+    )
+
+
+@router.post(
+    "/api/production-plans/{plan_id}/progress",
+    response_model=ProductionPlanRead,
+)
+def add_production_plan_progress(
+    plan_id: int,
+    payload: ProductionPlanProgressCreate,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    current_user: Annotated[User, Depends(require_permission("orders", "update"))],
+) -> ProductionPlanRead:
+    order = session.get(ProductionOrder, plan_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="ไม่พบแผนการผลิตนี้")
+
+    old_stage = order.stage
+    if payload.stage:
+        new_stage = payload.stage.strip().upper()
+        if new_stage not in VALID_STAGES:
+            raise HTTPException(
+                status_code=400, detail=f"สถานะการผลิตไม่ถูกต้อง: {new_stage}"
+            )
+        order.stage = new_stage
+
+    title = payload.title.strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="กรุณาระบุหัวข้อความคืบหน้า")
+
+    order.updated_at = datetime.now(timezone.utc)
+    session.add(order)
+    session.add(
+        ProductionMilestone(
+            order_id=plan_id,
+            title=title,
+            stage=order.stage,
+            milestone_date=payload.milestone_date or date.today(),
+            qty=payload.qty,
+            note=(payload.note or "").strip() or None,
+            created_by=current_user.id,  # type: ignore[arg-type]
+        )
+    )
+    session.commit()
+    session.refresh(order)
+
+    log_security_event(
+        "PRODUCTION_PLAN_PROGRESS_UPDATED",
+        actor=current_user.username,
+        client_ip=extract_client_ip(request),
+        target=order.order_no,
+        detail=f"stage={old_stage}->{order.stage},title={title},qty={payload.qty}",
+    )
+
+    plan_mats = list(
+        session.exec(
+            select(ProductionPlanMaterial).where(
+                ProductionPlanMaterial.production_order_id == plan_id
+            )
+        ).all()
+    )
+    mat_ids = [pm.material_product_id for pm in plan_mats]
+    if not mat_ids:
+        mat_ids = [
+            c.component_product_id
+            for c in session.exec(
+                select(ProductComponent).where(
+                    ProductComponent.fg_product_id == order.product_id
+                )
+            ).all()
+        ]
+    on_hand_map, incoming_po_map = _load_mrp_stock_maps(session, mat_ids)
     return _build_plan_read(
         session=session,
         order=order,

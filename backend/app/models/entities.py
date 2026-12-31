@@ -199,6 +199,8 @@ class ProductionOrder(SQLModel, table=True):
     client_id: int = Field(foreign_key="clients.id", index=True)
     product_id: int = Field(foreign_key="products.id", index=True)
     po_reference: Optional[str] = Field(default=None, max_length=80)
+    is_dummy_po: bool = Field(default=False, index=True)
+    dummy_po_reference: Optional[str] = Field(default=None, max_length=80)
     sales_channel: Optional[str] = Field(default=None, max_length=80)
     target_qty: int = Field(default=0)
     delivered_qty: int = Field(default=0)

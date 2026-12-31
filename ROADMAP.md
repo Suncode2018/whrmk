@@ -11,7 +11,12 @@
 - **ตั้งค่าทศนิยมจำนวน (`qty_decimals` 0–4)** รายสินค้า และ **Hybrid SKU Auto-Generation**
 - **ซิงค์ข้ามเครื่อง** (`users.ui_preferences`): เมนูปักหมุด + ลำดับ, Theme (`Light / Blue / Dark`), และ **ประวัติการค้นหา** (ต้นแบบ `1200ms` pause ครบ 7 หน้า)
 - **Collapsible Sidebar Groups** (ย่อไว้เป็นค่าเริ่มต้น + Accordion + Auto-Expand + หมุดสี `orange-500`)
-- กฎข้อมูลท้องถิ่น [AGENTS.md](file:///c:/code/whrmk/AGENTS.md) และชุด Skills (`whrmk-stock-safety`, `whrmk-search-history`, `whrmk-lean-secure-design`, `whrmk-database-design`)
+- กฎข้อมูลท้องถิ่น [AGENTS.md](file:///c:/code/whrmk/AGENTS.md) และชุด Skills (`whrmk-stock-safety`, `whrmk-search-history`, `whrmk-lean-secure-design`, `whrmk-database-design`, `whrmk-production-plan`)
+- **แผนการผลิต (`/production-plans` · RM / PK / FG) + Dummy PO/SO + Over-Plan FG Receiving *(เสร็จแล้ว ✅)*:**
+  - หน้าจอ MRP เทียบสต็อกพร้อมใช้จริง (`RM` 4 ตำแหน่ง / `PK` ปัดขึ้นจำนวนเต็ม, ตัดโซน `DAMAGE` และ Lot หมดอายุ, นับรวม PO ค้างเข้า `OPEN`/`PARTIAL`)
+  - ระบบ **Dummy PO/SO (`DPO-` / `DSO-`) → เปลี่ยนเป็นเลข ERP จริงภายหลัง** (เก็บ `dummy_po_reference` ถาวร + Milestone & Audit Log อัตโนมัติ + Admin-only re-edit พร้อมบังคับเหตุผล)
+  - ระบบเก็บ **Progress & Milestones** รายขั้นตอนการผลิตพร้อมแถบเปอร์เซ็นต์และ Timeline
+  - ระบบ **รับ FG เกินแผนผลิตแบบควบคุมสิทธิ์** (`over_receive_pct`, บังคับ `note`, ปิดใบรับถาวร `is_closed`)
 
 ---
 
@@ -35,6 +40,7 @@
      - **Admin-Only Config & RBAC:** เฉพาะ **Admin (`require_admin`)** เท่านั้นที่เปิด/ปิดสิทธิ์ **"ขายได้ / ขายไม่ได้"** บน `PK` รายตัวในหน้า `ข้อมูลสินค้า` (`/products`) พร้อมระบุราคาขาย (`selling_price`) — หาก Staff พยายามแก้ `is_sellable` ให้บล็อก `HTTP 403` และบันทึก Audit Log **`PRODUCT_SELLABLE_UPDATED`**
      - **กฎการจัดส่ง & `PO / SO` Match:** หน้าจัดส่ง (`/dispatch`) และ `PO / SO` รองรับเฉพาะ `item_type == 'FG'` หรือ `item_type == 'PKG' AND is_sellable == True` (หากพยายามขาย/จัดส่ง `PK` ที่ยังไม่เปิดสิทธิ์ → Backend บล็อก `HTTP 400`)
      - **Single Source of Truth & MRP:** ตัดสต็อกจาก `stock_balances` กองเดียวกันผ่าน `stock_service.py` (ยังคง `DAMAGE` Guard, Expired-Lot Block, `qty_decimals = 0`) เพื่อให้หน้า `แผนการผลิต` (`/production-plans`) เห็นสต็อก `PK` คงเหลือจริงแบบ Real-time หลังขายออก
+   - **ตรวจ `Dummy PO` ก่อนจัดส่ง (`/dispatch`):** หากแผนการผลิตยังเป็น `Dummy PO/SO` (`is_dummy_po = True`) ให้แสดงแถบเตือนสีส้มก่อนออกใบส่งของ และต้องเปลี่ยนเป็นเลข ERP จริงก่อน Sync กลับ ERP (Open API)
 3. **โอนย้ายข้ามคลัง 2 จังหวะ**
    - ต้นทางส่งออก → จุดพัก `RCV` คลังปลายทาง → จัดเก็บขึ้นชั้นวางปลายทาง
 4. **ต่อยอดกระบวนการรับเข้า (Inbound Enhancements — *รอดำเนินการ ⏳*)**

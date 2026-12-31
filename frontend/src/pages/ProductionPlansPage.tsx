@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Factory,
   FlaskConical,
   Loader2,
@@ -15,6 +16,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Replace,
   Search,
   Sparkles,
   Trash2,
@@ -26,6 +28,7 @@ import { useAuth } from '../context/AuthContext';
 import type {
   Client,
   OrderPriority,
+  OrderStage,
   Product,
   ProductionPlan,
   ProductionPlanMaterial,
@@ -98,6 +101,32 @@ const STAGE_LABEL: Record<string, string> = {
   COMPLETED: 'เสร็จสิ้น',
 };
 
+const STAGE_OPTIONS: OrderStage[] = [
+  'BACKLOG',
+  'RM_WAIT',
+  'PM_WAIT',
+  'WEIGHING',
+  'MIXING',
+  'MICRO_QC',
+  'PACKING',
+  'READY_TO_SHIP',
+  'PARTIAL_SHIPPED',
+  'COMPLETED',
+];
+
+const PROGRESS_PRESETS = [
+  'ชั่งสารเสร็จ',
+  'ผสมเสร็จ',
+  'ส่งตรวจ Micro QC',
+  'บรรจุเสร็จ',
+  'พร้อมจัดส่ง',
+];
+
+function todayIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
 function makeKey(): string {
   return `m-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
@@ -144,6 +173,7 @@ export const ProductionPlansPage: React.FC = () => {
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const [readinessFilter, setReadinessFilter] = useState<string>('ALL');
+  const [dummyPoOnly, setDummyPoOnly] = useState(false);
   const [includeCompleted, setIncludeCompleted] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
@@ -158,6 +188,9 @@ export const ProductionPlansPage: React.FC = () => {
   const [dueDate, setDueDate] = useState('');
   const [priority, setPriority] = useState<OrderPriority>('NORMAL');
   const [poReference, setPoReference] = useState('');
+  const [isDummyPo, setIsDummyPo] = useState(false);
+  const [dummyPrefix, setDummyPrefix] = useState<'DPO' | 'DSO'>('DPO');
+  const [dummyLoading, setDummyLoading] = useState(false);
   const [overReceivePct, setOverReceivePct] = useState('10');
   const [note, setNote] = useState('');
   const [matRows, setMatRows] = useState<MaterialDraftRow[]>([]);
@@ -166,13 +199,29 @@ export const ProductionPlansPage: React.FC = () => {
   const [addRmId, setAddRmId] = useState('');
   const [addPkId, setAddPkId] = useState('');
 
+  // Replace PO Modal
+  const [replacePlan, setReplacePlan] = useState<ProductionPlan | null>(null);
+  const [realPoInput, setRealPoInput] = useState('');
+  const [replaceReason, setReplaceReason] = useState('');
+  const [replaceErr, setReplaceErr] = useState<string | null>(null);
+
+  // Progress Modal
+  const [progressPlan, setProgressPlan] = useState<ProductionPlan | null>(null);
+  const [progStage, setProgStage] = useState<OrderStage>('WEIGHING');
+  const [progTitle, setProgTitle] = useState('');
+  const [progDate, setProgDate] = useState(todayIso());
+  const [progQty, setProgQty] = useState('');
+  const [progNote, setProgNote] = useState('');
+  const [progErr, setProgErr] = useState<string | null>(null);
+
   const plansUrl = useMemo(() => {
     const p = new URLSearchParams();
     p.set('include_completed', String(includeCompleted));
+    if (dummyPoOnly) p.set('dummy_po_only', 'true');
     if (appliedSearch.trim()) p.set('q', appliedSearch.trim());
     if (readinessFilter !== 'ALL') p.set('readiness', readinessFilter);
     return `/api/production-plans?${p.toString()}`;
-  }, [appliedSearch, readinessFilter, includeCompleted]);
+  }, [appliedSearch, readinessFilter, includeCompleted, dummyPoOnly]);
 
   const {
     data: plans = [],
@@ -215,8 +264,23 @@ export const ProductionPlansPage: React.FC = () => {
     const readyCount = plans.filter((p) => p.readiness_status === 'READY').length;
     const shortCount = plans.filter((p) => p.readiness_status === 'SHORT').length;
     const overCount = plans.filter((p) => p.over_received_qty > 0).length;
-    return { openCount, readyCount, shortCount, overCount };
+    const dummyCount = plans.filter((p) => p.is_dummy_po).length;
+    return { openCount, readyCount, shortCount, overCount, dummyCount };
   }, [plans]);
+
+  const fetchNextDummyPo = async (pfx: 'DPO' | 'DSO') => {
+    setDummyLoading(true);
+    try {
+      const res = await apiFetch<{ prefix: string; dummy_po: string }>(
+        `/api/production-plans/next-dummy-po?prefix=${pfx}`
+      );
+      setPoReference(res.dummy_po);
+    } catch (err) {
+      setModalErr(err instanceof Error ? err.message : 'สร้างเลข Dummy PO/SO ไม่สำเร็จ');
+    } finally {
+      setDummyLoading(false);
+    }
+  };
 
   const loadBomPreview = async (fgId: string, qtyStr: string) => {
     const fid = Number(fgId);
@@ -270,6 +334,8 @@ export const ProductionPlansPage: React.FC = () => {
     setDueDate('');
     setPriority('NORMAL');
     setPoReference('');
+    setIsDummyPo(false);
+    setDummyPrefix('DPO');
     setOverReceivePct('10');
     setNote('');
     setMatRows([]);
@@ -288,6 +354,8 @@ export const ProductionPlansPage: React.FC = () => {
     setDueDate(plan.due_date || '');
     setPriority(plan.priority);
     setPoReference(plan.po_reference || '');
+    setIsDummyPo(Boolean(plan.is_dummy_po));
+    setDummyPrefix(plan.po_reference?.startsWith('DSO-') ? 'DSO' : 'DPO');
     setOverReceivePct(String(plan.over_receive_pct ?? 10));
     setNote(plan.note || '');
     setMatRows(
@@ -366,6 +434,9 @@ export const ProductionPlansPage: React.FC = () => {
       if (!editingPlan) {
         if (!clientId) throw new Error('กรุณาเลือกลูกค้า / แบรนด์');
         if (!productId) throw new Error('กรุณาเลือกสินค้า FG');
+        if (!isDummyPo && !poReference.trim()) {
+          throw new Error('กรุณาระบุเลข PO / SO จาก ERP หรือเลือกใช้เลข Dummy ชั่วคราว');
+        }
         const ovp = Number(overReceivePct);
         return apiFetch<ProductionPlan>('/api/production-plans', {
           method: 'POST',
@@ -373,6 +444,7 @@ export const ProductionPlansPage: React.FC = () => {
             client_id: Number(clientId),
             product_id: Number(productId),
             po_reference: poReference.trim() || null,
+            is_dummy_po: isDummyPo,
             target_qty: tq,
             priority,
             planned_start_date: plannedStartDate || null,
@@ -422,6 +494,74 @@ export const ProductionPlansPage: React.FC = () => {
     },
     onError: (err) => {
       setModalErr(err instanceof Error ? err.message : 'บันทึกแผนการผลิตไม่สำเร็จ');
+    },
+  });
+
+  const replacePoMutation = useMutation({
+    mutationFn: async () => {
+      if (!replacePlan) throw new Error('ไม่พบแผนผลิต');
+      if (!realPoInput.trim()) throw new Error('กรุณาระบุเลข PO / SO จริงจาก ERP');
+      if (!replacePlan.is_dummy_po && !replaceReason.trim()) {
+        throw new Error('กรุณาระบุเหตุผลในการแก้ไขเลข PO/SO จริง');
+      }
+      return apiFetch<ProductionPlan>(`/api/production-plans/${replacePlan.id}/replace-po`, {
+        method: 'POST',
+        body: JSON.stringify({
+          real_po_reference: realPoInput.trim(),
+          reason: replaceReason.trim() || null,
+        }),
+      });
+    },
+    onSuccess: (updated) => {
+      setReplacePlan(null);
+      setRealPoInput('');
+      setReplaceReason('');
+      setReplaceErr(null);
+      setFeedback({
+        type: 'ok',
+        msg: `อัปเดตเลข PO/SO ของ ${updated.order_no} เป็น ${updated.po_reference} เรียบร้อยแล้ว`,
+      });
+      void qc.invalidateQueries({ queryKey: ['production-plans'] });
+      void qc.invalidateQueries({ queryKey: ['orders'] });
+      void qc.invalidateQueries({ queryKey: ['inbound-job-options'] });
+    },
+    onError: (err) => {
+      setReplaceErr(err instanceof Error ? err.message : 'เปลี่ยนเลข PO/SO ไม่สำเร็จ');
+    },
+  });
+
+  const progressMutation = useMutation({
+    mutationFn: async () => {
+      if (!progressPlan) throw new Error('ไม่พบแผนผลิต');
+      if (!progTitle.trim()) throw new Error('กรุณาระบุหัวข้อความคืบหน้า');
+      const qtyNum = progQty.trim() ? Math.floor(Number(progQty)) : null;
+      return apiFetch<ProductionPlan>(`/api/production-plans/${progressPlan.id}/progress`, {
+        method: 'POST',
+        body: JSON.stringify({
+          stage: progStage,
+          title: progTitle.trim(),
+          milestone_date: progDate || null,
+          qty: qtyNum !== null && Number.isFinite(qtyNum) && qtyNum >= 0 ? qtyNum : null,
+          note: progNote.trim() || null,
+        }),
+      });
+    },
+    onSuccess: (updated) => {
+      setProgressPlan(null);
+      setProgTitle('');
+      setProgQty('');
+      setProgNote('');
+      setProgErr(null);
+      setExpandedIds((prev) => ({ ...prev, [updated.id]: true }));
+      setFeedback({
+        type: 'ok',
+        msg: `บันทึกความคืบหน้า ${updated.order_no} (${STAGE_LABEL[updated.stage] || updated.stage} · ${updated.progress_pct}%) เรียบร้อยแล้ว`,
+      });
+      void qc.invalidateQueries({ queryKey: ['production-plans'] });
+      void qc.invalidateQueries({ queryKey: ['orders'] });
+    },
+    onError: (err) => {
+      setProgErr(err instanceof Error ? err.message : 'บันทึกความคืบหน้าไม่สำเร็จ');
     },
   });
 
@@ -791,6 +931,17 @@ export const ProductionPlansPage: React.FC = () => {
               {f.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() => setDummyPoOnly((v) => !v)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors border tabular-nums ${
+              dummyPoOnly
+                ? 'bg-amber-500/20 text-amber-800 border-amber-500/50 dark:text-amber-200'
+                : 'bg-amber-500/5 text-amber-700 border-amber-500/25 hover:bg-amber-500/15 dark:text-amber-300'
+            }`}
+          >
+            รอเลข PO จริง ({formatNumber(kpis.dummyCount)})
+          </button>
         </div>
 
         <form
@@ -886,8 +1037,13 @@ export const ProductionPlansPage: React.FC = () => {
                           {pMeta.label}
                         </span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-neutral-100 text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300">
-                          {STAGE_LABEL[plan.stage] || plan.stage}
+                          {STAGE_LABEL[plan.stage] || plan.stage} · {plan.progress_pct}%
                         </span>
+                        {plan.is_dummy_po && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                            Dummy PO
+                          </span>
+                        )}
                         {plan.is_bom_fallback && (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/15 text-purple-700 dark:text-purple-300">
                             อ้างอิง BOM
@@ -905,8 +1061,24 @@ export const ProductionPlansPage: React.FC = () => {
                       </div>
                       <div className="flex flex-wrap items-center gap-3 text-[11px] text-neutral-500">
                         {plan.po_reference && (
-                          <span>
-                            PO: <span className="font-mono">{plan.po_reference}</span>
+                          <span className="inline-flex items-center gap-1.5 flex-wrap">
+                            <span>
+                              PO:{' '}
+                              <span
+                                className={`font-mono ${
+                                  plan.is_dummy_po
+                                    ? 'text-amber-700 dark:text-amber-300 font-semibold'
+                                    : ''
+                                }`}
+                              >
+                                {plan.po_reference}
+                              </span>
+                            </span>
+                            {!plan.is_dummy_po && plan.dummy_po_reference && (
+                              <span className="text-[10px] text-neutral-400 font-mono">
+                                (เดิม {plan.dummy_po_reference})
+                              </span>
+                            )}
                           </span>
                         )}
                         {plan.planned_start_date && (
@@ -923,6 +1095,39 @@ export const ProductionPlansPage: React.FC = () => {
 
                     {/* Quick Actions */}
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {canUpdate && plan.is_dummy_po && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplacePlan(plan);
+                            setRealPoInput('');
+                            setReplaceReason('');
+                            setReplaceErr(null);
+                          }}
+                          className="owui-btn-secondary text-[11px] py-1.5 px-2.5 text-amber-700 dark:text-amber-300 border-amber-500/40"
+                        >
+                          <Replace className="w-3.5 h-3.5" />
+                          <span>ใส่เลข PO/SO จริง</span>
+                        </button>
+                      )}
+                      {canUpdate && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setProgressPlan(plan);
+                            setProgStage(plan.stage);
+                            setProgTitle('');
+                            setProgDate(todayIso());
+                            setProgQty('');
+                            setProgNote('');
+                            setProgErr(null);
+                          }}
+                          className="owui-btn-secondary text-[11px] py-1.5 px-2.5"
+                        >
+                          <Clock className="w-3.5 h-3.5" />
+                          <span>อัปเดตความคืบหน้า</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => navigate(`/receiving?type=FG&job_id=${plan.id}`)}
@@ -949,6 +1154,21 @@ export const ProductionPlansPage: React.FC = () => {
                         >
                           <Plus className="w-3 h-3" />
                           <span>เปิด PO PK</span>
+                        </button>
+                      )}
+                      {isAdmin && !plan.is_dummy_po && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplacePlan(plan);
+                            setRealPoInput(plan.po_reference || '');
+                            setReplaceReason('');
+                            setReplaceErr(null);
+                          }}
+                          className="owui-btn-secondary text-[11px] py-1.5 px-2.5"
+                          title="แก้ไขเลข PO/SO จริง (เฉพาะ Admin)"
+                        >
+                          <Replace className="w-3 h-3" />
                         </button>
                       )}
                       {canUpdate && (
@@ -1040,6 +1260,34 @@ export const ProductionPlansPage: React.FC = () => {
                       )}
                     </div>
                   </div>
+
+                  {/* Production Progress Strip */}
+                  <div className="rounded-xl bg-neutral-50/70 dark:bg-[#171717] border border-neutral-200/60 dark:border-white/[0.06] px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-[11px] font-medium text-neutral-700 dark:text-neutral-200 shrink-0">
+                        ความคืบหน้า: {STAGE_LABEL[plan.stage] || plan.stage}
+                      </span>
+                      <div className="flex-1 max-w-[180px] h-1.5 rounded-full bg-neutral-200/80 dark:bg-white/10 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${
+                            plan.progress_pct >= 100 ? 'bg-emerald-500' : 'bg-indigo-500'
+                          }`}
+                          style={{ width: `${Math.min(100, Math.max(0, plan.progress_pct))}%` }}
+                        />
+                      </div>
+                      <span className="text-[11px] font-semibold tabular-nums text-neutral-700 dark:text-neutral-200 shrink-0">
+                        {plan.progress_pct}%
+                      </span>
+                    </div>
+                    {plan.milestones.length > 0 && (
+                      <div className="text-[11px] text-neutral-500 truncate max-w-sm">
+                        ล่าสุด: {plan.milestones[0].title}
+                        {plan.milestones[0].milestone_date
+                          ? ` (${formatDate(plan.milestones[0].milestone_date)})`
+                          : ''}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 {/* Expand Toggle */}
@@ -1090,6 +1338,50 @@ export const ProductionPlansPage: React.FC = () => {
                         หมายเหตุ: {plan.note}
                       </div>
                     )}
+
+                    {/* Timeline ความคืบหน้า & ประวัติ PO */}
+                    <div className="space-y-2 pt-2 border-t border-neutral-200/70 dark:border-white/[0.06]">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-neutral-700 dark:text-neutral-200">
+                        <Clock className="w-3.5 h-3.5 text-indigo-500" />
+                        <span>Timeline ความคืบหน้า & ประวัติ PO ({plan.milestones.length})</span>
+                      </div>
+                      {plan.milestones.length === 0 ? (
+                        <div className="text-xs text-neutral-400">ยังไม่มีบันทึกความคืบหน้า</div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {plan.milestones.map((ms) => (
+                            <div
+                              key={ms.id}
+                              className="rounded-lg bg-neutral-50 dark:bg-[#171717] border border-neutral-200/70 dark:border-white/[0.06] px-3 py-2 flex flex-wrap items-start justify-between gap-2 text-xs"
+                            >
+                              <div className="space-y-0.5 min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-medium text-neutral-900 dark:text-neutral-100">
+                                    {ms.title}
+                                  </span>
+                                  {ms.stage && (
+                                    <span className="px-1.5 py-0.5 rounded bg-neutral-200/70 dark:bg-white/10 text-[10px] text-neutral-600 dark:text-neutral-300">
+                                      {STAGE_LABEL[ms.stage] || ms.stage}
+                                    </span>
+                                  )}
+                                  {ms.qty !== null && ms.qty !== undefined && (
+                                    <span className="font-mono text-[10px] text-sky-600 dark:text-sky-400 tabular-nums">
+                                      จำนวน {formatNumber(ms.qty)}
+                                    </span>
+                                  )}
+                                </div>
+                                {ms.note && (
+                                  <div className="text-[11px] text-neutral-500">{ms.note}</div>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-neutral-400 whitespace-nowrap shrink-0">
+                                {ms.milestone_date ? formatDate(ms.milestone_date) : '-'} · {ms.created_by_name}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -1270,18 +1562,70 @@ export const ProductionPlansPage: React.FC = () => {
               />
             </div>
 
-            <div>
-              <label className="block text-[11px] text-neutral-500 mb-1">
-                อ้างอิง PO ลูกค้า
-              </label>
-              <input
-                type="text"
-                disabled={Boolean(editingPlan) && !isAdmin}
-                value={poReference}
-                onChange={(e) => setPoReference(e.target.value)}
-                placeholder="เช่น PO-CLIENT-001"
-                className="owui-input text-xs font-mono"
-              />
+            <div className="md:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="text-[11px] text-neutral-500">
+                  {isDummyPo ? 'เลข Dummy PO / SO ชั่วคราว *' : 'อ้างอิง PO / SO จาก ERP *'}
+                </label>
+                {!editingPlan && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={isDummyPo}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setIsDummyPo(checked);
+                        if (checked) {
+                          void fetchNextDummyPo(dummyPrefix);
+                        } else if (poReference.startsWith('DPO-') || poReference.startsWith('DSO-')) {
+                          setPoReference('');
+                        }
+                      }}
+                      className="rounded"
+                    />
+                    <span>ใช้เลข Dummy PO/SO ชั่วคราว (กรณี ERP ออกไม่ทัน)</span>
+                  </label>
+                )}
+              </div>
+              <div className="flex gap-2">
+                {!editingPlan && isDummyPo && (
+                  <select
+                    value={dummyPrefix}
+                    onChange={(e) => {
+                      const nextPfx = e.target.value as 'DPO' | 'DSO';
+                      setDummyPrefix(nextPfx);
+                      void fetchNextDummyPo(nextPfx);
+                    }}
+                    className="owui-input text-xs font-mono w-24 shrink-0"
+                  >
+                    <option value="DPO">DPO</option>
+                    <option value="DSO">DSO</option>
+                  </select>
+                )}
+                <input
+                  type="text"
+                  disabled={Boolean(editingPlan) && !isAdmin}
+                  value={poReference}
+                  onChange={(e) => setPoReference(e.target.value)}
+                  placeholder={isDummyPo ? 'DPO-202612-0001' : 'เช่น PO-202612-0001'}
+                  className="owui-input text-xs font-mono flex-1"
+                />
+                {!editingPlan && isDummyPo && (
+                  <button
+                    type="button"
+                    disabled={dummyLoading}
+                    onClick={() => void fetchNextDummyPo(dummyPrefix)}
+                    className="owui-btn-secondary text-xs shrink-0"
+                    title="สร้างเลข Dummy ถัดไป"
+                  >
+                    {dummyLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="md:col-span-3">
@@ -1323,6 +1667,201 @@ export const ProductionPlansPage: React.FC = () => {
               )}
             </>
           )}
+        </div>
+      </Modal>
+
+      {/* Replace Dummy / Edit Real PO Modal */}
+      <Modal
+        open={replacePlan !== null}
+        onClose={() => setReplacePlan(null)}
+        title={
+          replacePlan?.is_dummy_po
+            ? `ใส่เลข PO/SO จริง · ${replacePlan?.order_no}`
+            : `แก้ไขเลข PO/SO จริง · ${replacePlan?.order_no}`
+        }
+        subtitle="ระบบจะเก็บเลข Dummy เดิมไว้ตรวจสอบย้อนหลัง และบันทึก Timeline + Audit Log อัตโนมัติ"
+        maxWidth="max-w-md"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setReplacePlan(null)}
+              className="owui-btn-secondary text-xs"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="button"
+              disabled={replacePoMutation.isPending}
+              onClick={() => replacePoMutation.mutate()}
+              className="owui-btn-primary text-xs px-5"
+            >
+              {replacePoMutation.isPending && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              )}
+              <span>บันทึกเลข PO/SO</span>
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          {replaceErr && (
+            <div className="flex items-center gap-2 rounded-xl bg-red-500/10 border border-red-500/25 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{replaceErr}</span>
+            </div>
+          )}
+          <div className="rounded-xl bg-neutral-50 dark:bg-[#171717] border border-neutral-200/70 dark:border-white/[0.07] px-3 py-2 text-xs">
+            เลขปัจจุบัน:{' '}
+            <span className="font-mono font-semibold">{replacePlan?.po_reference || '-'}</span>
+          </div>
+          <div>
+            <label className="block text-[11px] text-neutral-500 mb-1">
+              เลข PO / SO จริงจาก ERP *
+            </label>
+            <input
+              type="text"
+              value={realPoInput}
+              onChange={(e) => setRealPoInput(e.target.value)}
+              placeholder="ห้ามขึ้นต้นด้วย DPO- / DSO-"
+              className="owui-input text-xs font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-neutral-500 mb-1">
+              เหตุผล{replacePlan && !replacePlan.is_dummy_po ? ' * (บังคับสำหรับ Admin)' : ' (ไม่บังคับ)'}
+            </label>
+            <input
+              type="text"
+              value={replaceReason}
+              onChange={(e) => setReplaceReason(e.target.value)}
+              placeholder="เช่น ERP ออกเลขเรียบร้อยแล้ว..."
+              className="owui-input text-xs"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* Update Progress / Milestone Modal */}
+      <Modal
+        open={progressPlan !== null}
+        onClose={() => setProgressPlan(null)}
+        title={`อัปเดตความคืบหน้า · ${progressPlan?.order_no}`}
+        subtitle="บันทึกขั้นตอนการผลิตและอัปเดตแถบเปอร์เซ็นต์ Progress ของแผน"
+        maxWidth="max-w-lg"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setProgressPlan(null)}
+              className="owui-btn-secondary text-xs"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="button"
+              disabled={progressMutation.isPending}
+              onClick={() => progressMutation.mutate()}
+              className="owui-btn-primary text-xs px-5"
+            >
+              {progressMutation.isPending && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              )}
+              <span>บันทึกความคืบหน้า</span>
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          {progErr && (
+            <div className="flex items-center gap-2 rounded-xl bg-red-500/10 border border-red-500/25 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{progErr}</span>
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] text-neutral-500 mb-1">
+                ขั้นตอนการผลิต (Stage)
+              </label>
+              <select
+                value={progStage}
+                onChange={(e) => setProgStage(e.target.value as OrderStage)}
+                className="owui-input text-xs"
+              >
+                {STAGE_OPTIONS.map((st) => (
+                  <option key={st} value={st}>
+                    {STAGE_LABEL[st] || st}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] text-neutral-500 mb-1">
+                วันที่บันทึก
+              </label>
+              <input
+                type="date"
+                value={progDate}
+                onChange={(e) => setProgDate(e.target.value)}
+                className="owui-input text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-[11px] text-neutral-500">
+              หัวข้อความคืบหน้า *
+            </label>
+            <input
+              type="text"
+              value={progTitle}
+              onChange={(e) => setProgTitle(e.target.value)}
+              placeholder="เช่น ชั่งสารเสร็จเรียบร้อย / ส่งตรวจ Micro QC"
+              className="owui-input text-xs"
+            />
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {PROGRESS_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setProgTitle(preset)}
+                  className="px-2 py-0.5 rounded-lg text-[10px] bg-neutral-100 hover:bg-neutral-200 text-neutral-600 dark:bg-white/[0.06] dark:text-neutral-300"
+                >
+                  + {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] text-neutral-500 mb-1">
+                จำนวนที่ทำได้ (ถ้ามี)
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                value={progQty}
+                onChange={(e) => setProgQty(e.target.value)}
+                placeholder="เช่น 500"
+                className="owui-input text-xs tabular-nums"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-neutral-500 mb-1">
+                หมายเหตุ
+              </label>
+              <input
+                type="text"
+                value={progNote}
+                onChange={(e) => setProgNote(e.target.value)}
+                placeholder="รายละเอียดเพิ่มเติม..."
+                className="owui-input text-xs"
+              />
+            </div>
+          </div>
         </div>
       </Modal>
     </div>

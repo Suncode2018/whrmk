@@ -153,6 +153,11 @@ def _ensure_additive_migrations() -> None:
 
     if "production_orders" in tables:
         po_cols = {col["name"] for col in inspector.get_columns("production_orders")}
+        bool_default_sql = (
+            "INTEGER NOT NULL DEFAULT 0"
+            if is_sqlite
+            else "BOOLEAN NOT NULL DEFAULT FALSE"
+        )
         with engine.begin() as conn:
             if "planned_start_date" not in po_cols:
                 conn.execute(
@@ -165,6 +170,24 @@ def _ensure_additive_migrations() -> None:
                     text(
                         "ALTER TABLE production_orders "
                         "ADD COLUMN over_receive_pct REAL NOT NULL DEFAULT 10.0"
+                    )
+                )
+            if "is_dummy_po" not in po_cols:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE production_orders ADD COLUMN is_dummy_po {bool_default_sql}"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_production_orders_is_dummy_po "
+                        "ON production_orders (is_dummy_po)"
+                    )
+                )
+            if "dummy_po_reference" not in po_cols:
+                conn.execute(
+                    text(
+                        "ALTER TABLE production_orders ADD COLUMN dummy_po_reference VARCHAR(80)"
                     )
                 )
 

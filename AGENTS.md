@@ -30,6 +30,7 @@ Treat real customer, supplier, product, stock, and shipment data in this reposit
    - UI colors / Themes (`Light/Blue/Dark`) / `orange-500` pins / `.owui-*` / Sidebar → `whrmk-brand`
    - Models / Migrations / Indexes / PostgreSQL → `whrmk-database-design`
    - Stock ledger / Inbound / `DAMAGE` guard / Expired-lot / `qty_decimals` → `whrmk-stock-safety`
+   - Production Plans / Dummy PO-SO / Progress / Over-Plan FG → `whrmk-production-plan`
    - Search history (`useSearchHistory` / `SearchHistoryDropdown`) → `whrmk-search-history`
    - `/pda/*` / `PdaLayout` / `deviceMode.ts` / `scanParser.ts` / `scan-resolve` → `whrmk-eob-pda`
    - Auth / JWT / Google Login / RBAC / CORS / Punycode / CSP / Audit / CSV / Prod → `whrmk-security`
