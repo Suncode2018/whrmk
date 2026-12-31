@@ -29,6 +29,8 @@ description: มาตรฐานหน้าแผนการผลิต (/p
 - คำนวณ `progress_pct` จากขั้นตอน (`stage`): `BACKLOG=5`, `RM_WAIT=10`, `PM_WAIT=15`, `WEIGHING=30`, `MIXING=45`, `MICRO_QC=60`, `PACKING=75`, `READY_TO_SHIP=90`, `PARTIAL_SHIPPED=95`, `COMPLETED=100`
 - บันทึกความคืบหน้าผ่าน `POST /api/production-plans/{id}/progress` (สิทธิ์ `orders:update`): อัปเดต `stage`, แนบ `ProductionMilestone`, และบันทึก Audit **`PRODUCTION_PLAN_PROGRESS_UPDATED`**
 - หน้า `/production-plans` แสดงแถบเปอร์เซ็นต์ Progress + Timeline ความคืบหน้า & ประวัติเปลี่ยน PO
+- **Search UX & Smart Pickers:** ช่องค้นหาหลักใช้มาตรฐาน [whrmk-search-history](file:///c:/code/whrmk/.agents/skills/whrmk-search-history/SKILL.md) (`250ms` debounce, `/` shortcut, `1200ms` pause history scope `orders`) และค้นหา Backend ครอบคลุม `order_no`, `po_reference`, `dummy_po_reference`, `client`, `sku`, `barcode`, `alt_codes`, `thai_name`, `nickname` แบบ escaped `.ilike()`
+- **Modal Combobox (`SearchableSelect`):** เลือก ลูกค้า, `FG`, `RM`, และ `PK` ด้วย multi-token AND + relevance ranking (`แบรนด์นี้` อยู่บนสุด + ป้าย `BOM X`), Auto-Link ลูกค้าเมื่อเลือก `FG` ที่ผูกแบรนด์ไว้, และเพิ่ม `RM`/`PK` เข้าตารางได้ในคลิกเดียว
 
 ## 4. Controlled Over-Plan FG Receiving
 - อนุญาตเฉพาะโหมด `PRODUCTION` (`FG`) ที่ `!is_closed` (ใบรับ `PO` ของ `RM`/`PK` ยังล็อก `<= remaining`)

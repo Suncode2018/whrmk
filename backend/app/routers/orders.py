@@ -994,7 +994,10 @@ def list_production_plans(
                     select(Product.id).where(
                         or_(
                             Product.sku.ilike(escaped, escape="\\"),  # type: ignore[attr-defined]
+                            Product.barcode.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
+                            Product.alt_codes.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
                             Product.name.ilike(escaped, escape="\\"),  # type: ignore[attr-defined]
+                            Product.thai_name.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
                             Product.nickname.ilike(escaped, escape="\\"),  # type: ignore[union-attr]
                         )
                     )

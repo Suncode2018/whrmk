@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -24,7 +24,10 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { Modal } from '../components/Modal';
+import { SearchableSelect } from '../components/SearchableSelect';
+import { SearchHistoryDropdown } from '../components/SearchHistoryDropdown';
 import { useAuth } from '../context/AuthContext';
+import { filterHistoryItems, useSearchHistory } from '../hooks/useSearchHistory';
 import type {
   Client,
   OrderPriority,
@@ -157,6 +160,14 @@ function calcRequiredQty(
   return Math.round(raw * factor) / factor;
 }
 
+function splitAltCodes(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 function displayType(raw: string): string {
   const up = (raw || '').toUpperCase();
   return up === 'PKG' ? 'PK' : up;
@@ -165,13 +176,19 @@ function displayType(raw: string): string {
 export const ProductionPlansPage: React.FC = () => {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  const { isAdmin, can } = useAuth();
+  const { user, isAdmin, can } = useAuth();
   const canCreate = can('orders', 'create');
   const canUpdate = can('orders', 'update');
 
   // Filter state
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyHighlight, setHistoryHighlight] = useState(-1);
+  const searchHistory = useSearchHistory('orders', user?.username);
+  const [clientOnlyFg, setClientOnlyFg] = useState(false);
   const [readinessFilter, setReadinessFilter] = useState<string>('ALL');
   const [dummyPoOnly, setDummyPoOnly] = useState(false);
   const [includeCompleted, setIncludeCompleted] = useState(false);
@@ -245,10 +262,76 @@ export const ProductionPlansPage: React.FC = () => {
     enabled: modalOpen,
   });
 
+  // 250ms debounce for main page search
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAppliedSearch(searchInput), 250);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
+
+  // '/' keyboard shortcut to focus search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const active = document.activeElement as HTMLElement | null;
+      const tag = active?.tagName;
+      if (
+        e.key === '/' &&
+        tag !== 'INPUT' &&
+        tag !== 'TEXTAREA' &&
+        tag !== 'SELECT' &&
+        !active?.isContentEditable
+      ) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Outside click closes search history dropdown
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setHistoryOpen(false);
+        setHistoryHighlight(-1);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [historyOpen]);
+
+  // 1200ms pause auto-record search history (only when results > 0)
+  useEffect(() => {
+    const trimmed = appliedSearch.trim();
+    if (trimmed.length < 2 || isLoading || plans.length === 0) return;
+    const timer = window.setTimeout(() => {
+      searchHistory.recordSearch(trimmed, plans.length);
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [appliedSearch, isLoading, plans.length, searchHistory.recordSearch]);
+
+  const filteredHistory = useMemo(
+    () => filterHistoryItems(searchHistory.items, searchInput),
+    [searchHistory.items, searchInput]
+  );
+
   const fgProducts = useMemo(
     () => products.filter((p) => p.item_type === 'FG'),
     [products]
   );
+  const clientFgCount = useMemo(() => {
+    if (!clientId) return 0;
+    const cid = Number(clientId);
+    return fgProducts.filter((p) => p.client_id === cid).length;
+  }, [fgProducts, clientId]);
+  const displayedFgProducts = useMemo(() => {
+    if (clientOnlyFg && clientId && clientFgCount > 0) {
+      const cid = Number(clientId);
+      return fgProducts.filter((p) => p.client_id === cid);
+    }
+    return fgProducts;
+  }, [fgProducts, clientOnlyFg, clientId, clientFgCount]);
   const rmProducts = useMemo(
     () => products.filter((p) => p.item_type === 'RM' || p.item_type === 'BULK'),
     [products]
@@ -341,6 +424,7 @@ export const ProductionPlansPage: React.FC = () => {
     setMatRows([]);
     setAddRmId('');
     setAddPkId('');
+    setClientOnlyFg(false);
     setModalErr(null);
     setModalOpen(true);
   };
@@ -376,6 +460,7 @@ export const ProductionPlansPage: React.FC = () => {
     );
     setAddRmId('');
     setAddPkId('');
+    setClientOnlyFg(false);
     setModalErr(null);
     setModalOpen(true);
   };
@@ -685,27 +770,59 @@ export const ProductionPlansPage: React.FC = () => {
             {title} ({rows.length})
           </span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <select
+        <div className="w-full sm:w-80">
+          <SearchableSelect
+            items={options}
             value={selectedAdd}
-            onChange={(e) => setSelectedAdd(e.target.value)}
-            className="owui-input py-1 text-xs max-w-[240px]"
-          >
-            <option value="">+ เพิ่มรายการ {group}...</option>
-            {options.map((p) => (
-              <option key={p.id} value={String(p.id)}>
-                {p.sku} · {p.nickname || p.name} ({p.unit})
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            disabled={!selectedAdd}
-            onClick={() => addMaterialRow(selectedAdd, group)}
-            className="owui-btn-secondary py-1 px-2.5 text-xs"
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </button>
+            clearOnSelect
+            dropdownDirection="up"
+            placeholder={`ค้นหา ${group} ด้วย SKU / บาร์โค้ด / ชื่อย่อ / ชื่อ...`}
+            getKey={(p) => String(p.id)}
+            getDisplayLabel={(p) => `${p.sku} · ${p.nickname || p.name}`}
+            getSearchFields={(p) => [
+              p.sku,
+              p.barcode,
+              p.alt_codes,
+              p.nickname,
+              p.thai_name,
+              p.name,
+              p.unit,
+            ]}
+            getExactKeys={(p) => [
+              p.sku,
+              p.barcode,
+              p.nickname,
+              ...splitAltCodes(p.alt_codes),
+            ]}
+            onChange={(key) => {
+              if (!key) return;
+              setSelectedAdd('');
+              addMaterialRow(key, group);
+            }}
+            renderOption={(p) => (
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[11px] font-semibold text-neutral-800 dark:text-neutral-100">
+                      {p.sku}
+                    </span>
+                    {p.nickname && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-neutral-200/70 dark:bg-white/10 text-neutral-600 dark:text-neutral-300">
+                        {p.nickname}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-neutral-500 truncate">{p.name}</div>
+                </div>
+                <div className="text-right shrink-0 tabular-nums">
+                  <div className="text-[11px] font-medium text-neutral-700 dark:text-neutral-200">
+                    {formatNumber(p.total_stock || 0)}
+                  </div>
+                  <div className="text-[10px] text-neutral-400">{p.unit}</div>
+                </div>
+              </div>
+            )}
+          />
         </div>
       </div>
 
@@ -960,14 +1077,49 @@ export const ProductionPlansPage: React.FC = () => {
             />
             <span>รวมงานเสร็จแล้ว</span>
           </label>
-          <div className="relative">
+          <div ref={searchBoxRef} className="relative">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
             <input
+              ref={searchInputRef}
               type="text"
               value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="ค้นหา Job / SKU / ลูกค้า..."
-              className="owui-input pl-8 pr-7 py-1.5 text-xs w-56"
+              onFocus={() => setHistoryOpen(true)}
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                setHistoryOpen(true);
+                setHistoryHighlight(-1);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown' && filteredHistory.length > 0) {
+                  e.preventDefault();
+                  setHistoryOpen(true);
+                  setHistoryHighlight((idx) => (idx + 1) % filteredHistory.length);
+                } else if (e.key === 'ArrowUp' && filteredHistory.length > 0) {
+                  e.preventDefault();
+                  setHistoryOpen(true);
+                  setHistoryHighlight((idx) =>
+                    idx <= 0 ? filteredHistory.length - 1 : idx - 1
+                  );
+                } else if (e.key === 'Escape') {
+                  setHistoryOpen(false);
+                  setHistoryHighlight(-1);
+                } else if (
+                  e.key === 'Enter' &&
+                  historyOpen &&
+                  historyHighlight >= 0 &&
+                  filteredHistory[historyHighlight]
+                ) {
+                  e.preventDefault();
+                  const chosen = filteredHistory[historyHighlight].query;
+                  setSearchInput(chosen);
+                  setAppliedSearch(chosen);
+                  searchHistory.recordSearch(chosen);
+                  setHistoryOpen(false);
+                  setHistoryHighlight(-1);
+                }
+              }}
+              placeholder="ค้นหา Job / PO / SKU / ชื่อย่อ / บาร์โค้ด / ลูกค้า... (กด /)"
+              className="owui-input pl-8 pr-7 py-1.5 text-xs w-72"
             />
             {searchInput && (
               <button
@@ -976,12 +1128,30 @@ export const ProductionPlansPage: React.FC = () => {
                 onClick={() => {
                   setSearchInput('');
                   setAppliedSearch('');
+                  setHistoryHighlight(-1);
                 }}
                 className="absolute right-2 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700"
               >
                 <X className="w-3 h-3" />
               </button>
             )}
+            <SearchHistoryDropdown
+              open={historyOpen}
+              items={searchHistory.items}
+              currentQuery={searchInput}
+              highlightIndex={historyHighlight}
+              onHighlight={setHistoryHighlight}
+              onSelect={(chosen) => {
+                setSearchInput(chosen);
+                setAppliedSearch(chosen);
+                searchHistory.recordSearch(chosen);
+                setHistoryOpen(false);
+                setHistoryHighlight(-1);
+              }}
+              onTogglePin={searchHistory.togglePin}
+              onRemove={searchHistory.removeItem}
+              onClear={searchHistory.clearHistory}
+            />
           </div>
           <button type="submit" className="owui-btn-secondary py-1.5 text-xs">
             ค้นหา
@@ -1438,39 +1608,142 @@ export const ProductionPlansPage: React.FC = () => {
               <label className="block text-[11px] text-neutral-500 mb-1">
                 ลูกค้า / แบรนด์ *
               </label>
-              <select
+              <SearchableSelect
                 disabled={Boolean(editingPlan)}
+                items={clients}
                 value={clientId}
-                onChange={(e) => setClientId(e.target.value)}
-                className="owui-input text-xs"
-              >
-                <option value="">-- เลือกลูกค้า --</option>
-                {clients.map((c) => (
-                  <option key={c.id} value={String(c.id)}>
-                    {c.code} · {c.name}
-                  </option>
-                ))}
-              </select>
+                placeholder="พิมพ์รหัส / ชื่อลูกค้า..."
+                getKey={(c) => String(c.id)}
+                getDisplayLabel={(c) => `${c.code} · ${c.name}`}
+                getSearchFields={(c) => [c.code, c.name, c.contact_name, c.channels]}
+                getExactKeys={(c) => [c.code, c.name]}
+                onChange={(key) => {
+                  setClientId(key);
+                  if (!key) setClientOnlyFg(false);
+                }}
+                renderOption={(c) => (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium text-neutral-900 dark:text-neutral-100 truncate">
+                        {c.name}
+                      </div>
+                      {c.contact_name && (
+                        <div className="text-[10px] text-neutral-400 truncate">
+                          {c.contact_name}
+                        </div>
+                      )}
+                    </div>
+                    <span className="font-mono text-[10px] text-neutral-500 shrink-0">
+                      {c.code}
+                    </span>
+                  </div>
+                )}
+              />
             </div>
 
             <div className="md:col-span-2">
-              <label className="block text-[11px] text-neutral-500 mb-1">
-                สินค้า FG ที่ต้องการผลิต *
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="text-[11px] text-neutral-500">
+                  สินค้า FG ที่ต้องการผลิต *
+                </label>
+                {!editingPlan && clientId && clientFgCount > 0 && (
+                  <label className="inline-flex items-center gap-1.5 text-[10px] text-sky-700 dark:text-sky-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={clientOnlyFg}
+                      onChange={(e) => setClientOnlyFg(e.target.checked)}
+                      className="rounded"
+                    />
+                    <span>เฉพาะสินค้าแบรนด์นี้ ({clientFgCount})</span>
+                  </label>
+                )}
+              </div>
               <div className="flex gap-2">
-                <select
+                <SearchableSelect
+                  className="flex-1"
                   disabled={Boolean(editingPlan)}
+                  items={displayedFgProducts}
                   value={productId}
-                  onChange={(e) => setProductId(e.target.value)}
-                  className="owui-input text-xs flex-1"
-                >
-                  <option value="">-- เลือกสินค้า FG --</option>
-                  {fgProducts.map((p) => (
-                    <option key={p.id} value={String(p.id)}>
-                      {p.sku} — {p.name} ({p.unit})
-                    </option>
-                  ))}
-                </select>
+                  placeholder="พิมพ์ SKU / บาร์โค้ด / ชื่อย่อ / ชื่อสินค้า FG..."
+                  getKey={(p) => String(p.id)}
+                  getDisplayLabel={(p) =>
+                    `${p.sku} — ${p.nickname ? `[${p.nickname}] ` : ''}${p.name}`
+                  }
+                  getSearchFields={(p) => [
+                    p.sku,
+                    p.barcode,
+                    p.alt_codes,
+                    p.nickname,
+                    p.thai_name,
+                    p.name,
+                    p.client_name,
+                    p.unit,
+                  ]}
+                  getExactKeys={(p) => [
+                    p.sku,
+                    p.barcode,
+                    p.nickname,
+                    ...splitAltCodes(p.alt_codes),
+                  ]}
+                  priorityPredicate={
+                    clientId
+                      ? (p) => p.client_id === Number(clientId)
+                      : undefined
+                  }
+                  onChange={(key, item) => {
+                    setProductId(key);
+                    if (!editingPlan && item && !clientId && item.client_id) {
+                      setClientId(String(item.client_id));
+                    }
+                  }}
+                  renderOption={(p) => {
+                    const isSameClient =
+                      Boolean(clientId) && p.client_id === Number(clientId);
+                    return (
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[11px] font-semibold text-neutral-900 dark:text-neutral-100">
+                              {p.sku}
+                            </span>
+                            {p.nickname && (
+                              <span className="px-1.5 py-0.5 rounded bg-neutral-200/70 dark:bg-white/10 text-[10px] text-neutral-700 dark:text-neutral-200">
+                                {p.nickname}
+                              </span>
+                            )}
+                            {isSameClient && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                                แบรนด์นี้
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-neutral-600 dark:text-neutral-300 truncate">
+                            {p.name}
+                          </div>
+                          {p.client_name && (
+                            <div className="text-[10px] text-neutral-400 truncate">
+                              ลูกค้า: {p.client_name}
+                            </div>
+                          )}
+                        </div>
+                        <div className="text-right shrink-0 space-y-0.5">
+                          <span
+                            className={`inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                              p.component_count > 0
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                : 'bg-neutral-200/70 text-neutral-500 dark:bg-white/10 dark:text-neutral-400'
+                            }`}
+                          >
+                            {p.component_count > 0
+                              ? `BOM ${p.component_count}`
+                              : 'ไม่มี BOM'}
+                          </span>
+                          <div className="text-[10px] text-neutral-400">{p.unit}</div>
+                        </div>
+                      </div>
+                    );
+                  }}
+                />
                 {productId && (
                   <button
                     type="button"
