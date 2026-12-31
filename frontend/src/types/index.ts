@@ -377,6 +377,7 @@ export interface ProductionOrder {
   id: number;
   order_no: string;
   client_id: number;
+  is_dummy_client?: boolean;
   client_code: string;
   client_name: string;
   product_id: number;
@@ -434,6 +435,7 @@ export interface ProductionPlan {
   id: number;
   order_no: string;
   client_id: number;
+  is_dummy_client?: boolean;
   client_code: string;
   client_name: string;
   product_id: number;

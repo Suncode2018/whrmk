@@ -35,6 +35,7 @@ from app.schemas.api_schemas import (
     ProductionPlanMaterialsUpdate,
     ProductionPlanProgressCreate,
     ProductionPlanRead,
+    ProductionPlanReplaceClientRequest,
     ProductionPlanReplacePoRequest,
 )
 from app.services.stock_service import get_effective_qty_decimals
@@ -126,6 +127,7 @@ def build_order_read(session: Session, order: ProductionOrder) -> ProductionOrde
         id=order.id,  # type: ignore[arg-type]
         order_no=order.order_no,
         client_id=order.client_id,
+        is_dummy_client=bool(getattr(order, "is_dummy_client", False)),
         client_code=client.code if client else "-",
         client_name=client.name if client else "Unknown Brand",
         product_id=order.product_id,
@@ -239,7 +241,8 @@ def create_order(
 
     order = ProductionOrder(
         order_no=order_no,
-        client_id=payload.client_id,
+        client_id=client.id,  # type: ignore[arg-type]
+        is_dummy_client=is_dummy_cli,
         product_id=payload.product_id,
         po_reference=po_ref,
         is_dummy_po=is_dummy,
@@ -450,6 +453,27 @@ def add_order_milestone(
 # =============================================================================
 # Production Plans (RM / PK / FG MRP Readiness)
 # =============================================================================
+
+
+DUMMY_CLIENT_CODE = "DCLI-WAIT"
+DUMMY_CLIENT_NAME = "รอลูกค้า / แบรนด์ (Dummy)"
+
+
+def _get_or_create_dummy_client(session: Session) -> Client:
+    existing = session.exec(
+        select(Client).where(Client.code == DUMMY_CLIENT_CODE)
+    ).first()
+    if existing:
+        return existing
+    dummy = Client(
+        code=DUMMY_CLIENT_CODE,
+        name=DUMMY_CLIENT_NAME,
+        note="ลูกค้าชั่วคราวสำหรับแผนการผลิตที่ยังไม่แจ้งชื่อแบรนด์",
+        is_active=True,
+    )
+    session.add(dummy)
+    session.flush()
+    return dummy
 
 
 STAGE_PROGRESS_PCT: dict[str, int] = {
@@ -846,6 +870,7 @@ def _build_plan_read(
         id=oid,
         order_no=order.order_no,
         client_id=order.client_id,
+        is_dummy_client=bool(getattr(order, "is_dummy_client", False)),
         client_code=client.code if client else "-",
         client_name=client.name if client else "Unknown Brand",
         product_id=order.product_id,
@@ -968,12 +993,15 @@ def list_production_plans(
     readiness: Optional[str] = Query(default=None, max_length=20),
     include_completed: bool = Query(default=False),
     dummy_po_only: bool = Query(default=False),
+    dummy_client_only: bool = Query(default=False),
 ) -> list[ProductionPlanRead]:
     stmt = select(ProductionOrder)
     if not include_completed:
         stmt = stmt.where(ProductionOrder.stage != "COMPLETED")
     if dummy_po_only:
         stmt = stmt.where(ProductionOrder.is_dummy_po == True)  # noqa: E712
+    if dummy_client_only:
+        stmt = stmt.where(ProductionOrder.is_dummy_client == True)  # noqa: E712
 
     if q and q.strip():
         tokens = [tok for tok in q.strip().split() if tok][:MAX_SEARCH_TOKENS]
@@ -1183,9 +1211,22 @@ def create_production_plan(
     session: Annotated[Session, Depends(get_session)],
     current_user: Annotated[User, Depends(require_permission("orders", "create"))],
 ) -> ProductionPlanRead:
-    client = session.get(Client, payload.client_id)
-    if not client:
-        raise HTTPException(status_code=404, detail="ไม่พบข้อมูลแบรนด์ลูกค้า")
+    if payload.is_dummy_client:
+        client = _get_or_create_dummy_client(session)
+        is_dummy_cli = True
+    else:
+        if not payload.client_id:
+            raise HTTPException(
+                status_code=400,
+                detail="กรุณาเลือกลูกค้า / แบรนด์ หรือเลือกใช้ลูกค้า Dummy ชั่วคราว",
+            )
+        client = session.get(Client, payload.client_id)
+        if not client or not client.is_active:
+            raise HTTPException(
+                status_code=404, detail="ไม่พบข้อมูลแบรนด์ลูกค้าหรือถูกปิดใช้งาน"
+            )
+        is_dummy_cli = client.code == DUMMY_CLIENT_CODE
+
     fg_prod = session.get(Product, payload.product_id)
     if not fg_prod or not fg_prod.is_active:
         raise HTTPException(status_code=404, detail="ไม่พบข้อมูลสินค้า FG หรือสินค้าถูกปิดใช้งาน")
@@ -1254,7 +1295,8 @@ def create_production_plan(
 
     order = ProductionOrder(
         order_no=order_no,
-        client_id=payload.client_id,
+        client_id=client.id,  # type: ignore[arg-type]
+        is_dummy_client=is_dummy_cli,
         product_id=payload.product_id,
         po_reference=po_ref,
         is_dummy_po=is_dummy,
@@ -1388,6 +1430,97 @@ def replace_production_plan_po(
         client_ip=extract_client_ip(request),
         target=order.order_no,
         detail=f"old={old_po},new={real_po},was_dummy={currently_dummy},reason={reason or '-'}",
+    )
+
+    plan_mats = list(
+        session.exec(
+            select(ProductionPlanMaterial).where(
+                ProductionPlanMaterial.production_order_id == plan_id
+            )
+        ).all()
+    )
+    mat_ids = [pm.material_product_id for pm in plan_mats]
+    if not mat_ids:
+        mat_ids = [
+            c.component_product_id
+            for c in session.exec(
+                select(ProductComponent).where(
+                    ProductComponent.fg_product_id == order.product_id
+                )
+            ).all()
+        ]
+    on_hand_map, incoming_po_map = _load_mrp_stock_maps(session, mat_ids)
+    return _build_plan_read(
+        session=session,
+        order=order,
+        on_hand_map=on_hand_map,
+        incoming_po_map=incoming_po_map,
+    )
+
+
+@router.post(
+    "/api/production-plans/{plan_id}/replace-client",
+    response_model=ProductionPlanRead,
+)
+def replace_production_plan_client(
+    plan_id: int,
+    payload: ProductionPlanReplaceClientRequest,
+    request: Request,
+    session: Annotated[Session, Depends(get_session)],
+    current_user: Annotated[User, Depends(require_permission("orders", "update"))],
+) -> ProductionPlanRead:
+    order = session.get(ProductionOrder, plan_id)
+    if not order:
+        raise HTTPException(status_code=404, detail="ไม่พบแผนการผลิตนี้")
+
+    new_client = session.get(Client, payload.client_id)
+    if not new_client or not new_client.is_active:
+        raise HTTPException(
+            status_code=404, detail="ไม่พบข้อมูลแบรนด์ลูกค้าที่เลือกหรือถูกปิดใช้งาน"
+        )
+    if new_client.code == DUMMY_CLIENT_CODE:
+        raise HTTPException(
+            status_code=400, detail="กรุณาเลือกลูกค้า / แบรนด์จริง (ไม่ใช่ Dummy)"
+        )
+
+    reason = (payload.reason or "").strip() or None
+    currently_dummy = bool(getattr(order, "is_dummy_client", False))
+    if not currently_dummy:
+        if current_user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="ลูกค้า/แบรนด์จริงถูกผูกแล้ว เฉพาะผู้ดูแลระบบ (Admin) เท่านั้นที่แก้ไขซ้ำได้",
+            )
+        if not reason:
+            raise HTTPException(
+                status_code=400, detail="กรุณาระบุเหตุผลในการเปลี่ยนลูกค้า/แบรนด์"
+            )
+
+    old_client = session.get(Client, order.client_id)
+    old_name = old_client.name if old_client else "-"
+    order.client_id = new_client.id  # type: ignore[arg-type]
+    order.is_dummy_client = False
+    order.updated_at = datetime.now(timezone.utc)
+    session.add(order)
+    session.add(
+        ProductionMilestone(
+            order_id=plan_id,
+            title=f"เปลี่ยนลูกค้า/แบรนด์: {old_name} → {new_client.name}",
+            stage=order.stage,
+            milestone_date=date.today(),
+            note=reason,
+            created_by=current_user.id,  # type: ignore[arg-type]
+        )
+    )
+    session.commit()
+    session.refresh(order)
+
+    log_security_event(
+        "PRODUCTION_PLAN_CLIENT_REPLACED",
+        actor=current_user.username,
+        client_ip=extract_client_ip(request),
+        target=order.order_no,
+        detail=f"old={old_name},new={new_client.code}:{new_client.name},was_dummy={currently_dummy},reason={reason or '-'}",
     )
 
     plan_mats = list(

@@ -50,6 +50,11 @@ import {
   isValidQtyDecimals,
   qtyStepForDecimals,
 } from '../utils/format';
+import {
+  clampThreeMonthRange,
+  getDefaultThreeMonthRange,
+  shiftThreeMonthRange,
+} from '../utils/dateRanges';
 
 interface DraftLine {
   key: string;
@@ -213,8 +218,9 @@ export const ReceivingPage: React.FC = () => {
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
-  const [dateFrom, setDateFrom] = useState(todayIso());
-  const [dateTo, setDateTo] = useState(todayIso());
+  const [dateFrom, setDateFrom] = useState(() => getDefaultThreeMonthRange().from);
+  const [dateTo, setDateTo] = useState(() => getDefaultThreeMonthRange().to);
+  const [rangeNotice, setRangeNotice] = useState<string | null>(null);
   const [page, setPage] = useState(1);
 
   const searchBoxRef = useRef<HTMLDivElement>(null);
@@ -1795,12 +1801,33 @@ export const ReceivingPage: React.FC = () => {
               className="flex flex-wrap items-center gap-2"
             >
               {activeTab === 'history' && (
-                <>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = shiftThreeMonthRange(dateFrom, dateTo, -1, todayIso());
+                      setDateFrom(next.from);
+                      setDateTo(next.to);
+                      setRangeNotice(null);
+                      setPage(1);
+                    }}
+                    className="owui-btn-secondary py-1.5 px-2 text-[11px] whitespace-nowrap"
+                    title="ย้อนไปช่วง 3 เดือนก่อนหน้า"
+                  >
+                    ◀ 3 เดือนก่อน
+                  </button>
                   <input
                     type="date"
                     value={dateFrom}
                     onChange={(e) => {
-                      setDateFrom(e.target.value);
+                      const val = e.target.value;
+                      if (!val) return;
+                      const res = clampThreeMonthRange(val, dateTo, 'from');
+                      setDateFrom(res.from);
+                      setDateTo(res.to);
+                      setRangeNotice(
+                        res.clamped ? 'จำกัดช่วงค้นหาครั้งละไม่เกิน 3 เดือน' : null
+                      );
                       setPage(1);
                     }}
                     className="owui-input py-1.5 text-xs w-36"
@@ -1810,12 +1837,34 @@ export const ReceivingPage: React.FC = () => {
                     type="date"
                     value={dateTo}
                     onChange={(e) => {
-                      setDateTo(e.target.value);
+                      const val = e.target.value;
+                      if (!val) return;
+                      const res = clampThreeMonthRange(dateFrom, val, 'to');
+                      setDateFrom(res.from);
+                      setDateTo(res.to);
+                      setRangeNotice(
+                        res.clamped ? 'จำกัดช่วงค้นหาครั้งละไม่เกิน 3 เดือน' : null
+                      );
                       setPage(1);
                     }}
                     className="owui-input py-1.5 text-xs w-36"
                   />
-                </>
+                  <button
+                    type="button"
+                    disabled={dateTo >= todayIso()}
+                    onClick={() => {
+                      const next = shiftThreeMonthRange(dateFrom, dateTo, 1, todayIso());
+                      setDateFrom(next.from);
+                      setDateTo(next.to);
+                      setRangeNotice(null);
+                      setPage(1);
+                    }}
+                    className="owui-btn-secondary py-1.5 px-2 text-[11px] whitespace-nowrap disabled:opacity-40"
+                    title="เลื่อนไปช่วง 3 เดือนถัดไป"
+                  >
+                    3 เดือนถัดไป ▶
+                  </button>
+                </div>
               )}
               <div ref={searchBoxRef} className="relative">
                 <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none" />
@@ -1917,11 +1966,13 @@ export const ReceivingPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
+                  const def = getDefaultThreeMonthRange();
                   setSearchInput('');
                   setAppliedSearch('');
                   setStatusFilter('ALL');
-                  setDateFrom(todayIso());
-                  setDateTo(todayIso());
+                  setDateFrom(def.from);
+                  setDateTo(def.to);
+                  setRangeNotice(null);
                   setPage(1);
                 }}
                 className="text-xs text-neutral-500 hover:text-neutral-900 dark:hover:text-white px-2"
@@ -1930,6 +1981,12 @@ export const ReceivingPage: React.FC = () => {
               </button>
             </form>
           </div>
+          {activeTab === 'history' && rangeNotice && (
+            <div className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>{rangeNotice}</span>
+            </div>
+          )}
         </div>
 
         <div className="overflow-x-auto">

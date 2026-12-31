@@ -1,3 +1,4 @@
+import calendar
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Optional
 
@@ -53,6 +54,15 @@ VALID_SOURCE_MODES = {"EXISTING_PO", "NEW_PO", "PRODUCTION"}
 VALID_RECEIVE_CHANNELS = {"DESKTOP", "EOB"}
 RECEIVE_PREFIX_MAP = {"RM": "RM", "PKG": "PK", "SEMI": "SEMI", "FG": "FG"}
 BANGKOK_TZ = timezone(timedelta(hours=7))
+MAX_HISTORY_RANGE_DAYS = 93
+
+
+def _subtract_months(d: date, months: int) -> date:
+    total = d.year * 12 + (d.month - 1) - months
+    year = total // 12
+    month = (total % 12) + 1
+    last_day = calendar.monthrange(year, month)[1]
+    return date(year, month, min(d.day, last_day))
 
 
 def _is_sqlite_session(session: Session) -> bool:
@@ -472,14 +482,31 @@ def list_inbound_orders(
         ]
     else:
         filtered = list(type_scoped)
-        if date_from:
-            filtered = [
-                o for o in filtered if _to_bangkok_date(o.created_at) >= date_from
-            ]
-        if date_to:
-            filtered = [
-                o for o in filtered if _to_bangkok_date(o.created_at) <= date_to
-            ]
+        if date_from is None and date_to is None:
+            eff_to = today_bkk
+            eff_from = _subtract_months(today_bkk, 3) + timedelta(days=1)
+        elif date_from is not None and date_to is None:
+            eff_from = date_from
+            eff_to = min(today_bkk, date_from + timedelta(days=MAX_HISTORY_RANGE_DAYS - 1)) if date_from <= today_bkk else date_from + timedelta(days=MAX_HISTORY_RANGE_DAYS - 1)
+        elif date_from is None and date_to is not None:
+            eff_to = date_to
+            eff_from = _subtract_months(date_to, 3) + timedelta(days=1)
+        else:
+            assert date_from is not None and date_to is not None
+            if date_from > date_to:
+                raise HTTPException(
+                    status_code=400, detail="วันที่เริ่มต้นต้องไม่มากกว่าวันที่สิ้นสุด"
+                )
+            if (date_to - date_from).days > MAX_HISTORY_RANGE_DAYS:
+                raise HTTPException(
+                    status_code=400,
+                    detail="ค้นหาย้อนหลังได้ครั้งละไม่เกิน 3 เดือน กรุณาเลือกช่วงละ 3 เดือน",
+                )
+            eff_from = date_from
+            eff_to = date_to
+        filtered = [
+            o for o in filtered if eff_from <= _to_bangkok_date(o.created_at) <= eff_to
+        ]
 
     if st_norm == "CANCELLED":
         filtered = [o for o in filtered if o.is_cancelled]

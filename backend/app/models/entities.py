@@ -197,6 +197,7 @@ class ProductionOrder(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     order_no: str = Field(index=True, unique=True, max_length=40)
     client_id: int = Field(foreign_key="clients.id", index=True)
+    is_dummy_client: bool = Field(default=False, index=True)
     product_id: int = Field(foreign_key="products.id", index=True)
     po_reference: Optional[str] = Field(default=None, max_length=80)
     is_dummy_po: bool = Field(default=False, index=True)

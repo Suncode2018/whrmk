@@ -190,6 +190,18 @@ def _ensure_additive_migrations() -> None:
                         "ALTER TABLE production_orders ADD COLUMN dummy_po_reference VARCHAR(80)"
                     )
                 )
+            if "is_dummy_client" not in po_cols:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE production_orders ADD COLUMN is_dummy_client {bool_default_sql}"
+                    )
+                )
+                conn.execute(
+                    text(
+                        "CREATE INDEX IF NOT EXISTS ix_production_orders_is_dummy_client "
+                        "ON production_orders (is_dummy_client)"
+                    )
+                )
 
     if "inbound_receipts" in tables:
         rc_cols = {col["name"] for col in inspector.get_columns("inbound_receipts")}

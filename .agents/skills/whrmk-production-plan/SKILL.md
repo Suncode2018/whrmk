@@ -31,6 +31,7 @@ description: มาตรฐานหน้าแผนการผลิต (/p
 - หน้า `/production-plans` แสดงแถบเปอร์เซ็นต์ Progress + Timeline ความคืบหน้า & ประวัติเปลี่ยน PO
 - **Search UX & Smart Pickers:** ช่องค้นหาหลักใช้มาตรฐาน [whrmk-search-history](file:///c:/code/whrmk/.agents/skills/whrmk-search-history/SKILL.md) (`250ms` debounce, `/` shortcut, `1200ms` pause history scope `orders`) และค้นหา Backend ครอบคลุม `order_no`, `po_reference`, `dummy_po_reference`, `client`, `sku`, `barcode`, `alt_codes`, `thai_name`, `nickname` แบบ escaped `.ilike()`
 - **Modal Combobox (`SearchableSelect`):** เลือก ลูกค้า, `FG`, `RM`, และ `PK` ด้วย multi-token AND + relevance ranking (`แบรนด์นี้` อยู่บนสุด + ป้าย `BOM X`), Auto-Link ลูกค้าเมื่อเลือก `FG` ที่ผูกแบรนด์ไว้, และเพิ่ม `RM`/`PK` เข้าตารางได้ในคลิกเดียว
+- **Dummy Client (`DCLI-WAIT`):** หากยังไม่แจ้งชื่อแบรนด์ตอนสร้างแผน ให้ติ๊ก `ใช้ลูกค้า Dummy ชั่วคราว` (`is_dummy_client = True`) และเปลี่ยนเป็นลูกค้าจริงภายหลังผ่าน `POST /api/production-plans/{id}/replace-client` (สิทธิ์ `orders:update` ครั้งแรก, Admin + บังคับ `reason` เมื่อแก้ซ้ำ, บันทึก Timeline + Audit **`PRODUCTION_PLAN_CLIENT_REPLACED`**)
 
 ## 4. Controlled Over-Plan FG Receiving
 - อนุญาตเฉพาะโหมด `PRODUCTION` (`FG`) ที่ `!is_closed` (ใบรับ `PO` ของ `RM`/`PK` ยังล็อก `<= remaining`)

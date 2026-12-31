@@ -628,6 +628,7 @@ class ProductionOrderRead(BaseModel):
     id: int
     order_no: str
     client_id: int
+    is_dummy_client: bool = False
     client_code: str
     client_name: str
     product_id: int
@@ -691,7 +692,8 @@ class ProductionPlanMaterialRead(BaseModel):
 
 class ProductionPlanCreate(BaseModel):
     order_no: Optional[str] = Field(default=None, max_length=40)
-    client_id: int
+    client_id: Optional[int] = None
+    is_dummy_client: bool = False
     product_id: int
     po_reference: Optional[str] = Field(default=None, max_length=80)
     is_dummy_po: bool = False
@@ -703,6 +705,11 @@ class ProductionPlanCreate(BaseModel):
     over_receive_pct: float = Field(default=10.0, ge=0.0, le=100.0)
     note: Optional[str] = Field(default=None, max_length=500)
     materials: list[ProductionPlanMaterialInput] = Field(default_factory=list, max_length=200)
+
+
+class ProductionPlanReplaceClientRequest(BaseModel):
+    client_id: int
+    reason: Optional[str] = Field(default=None, max_length=300)
 
 
 class NextDummyPoRead(BaseModel):
@@ -738,6 +745,7 @@ class ProductionPlanRead(BaseModel):
     id: int
     order_no: str
     client_id: int
+    is_dummy_client: bool = False
     client_code: str
     client_name: str
     product_id: int

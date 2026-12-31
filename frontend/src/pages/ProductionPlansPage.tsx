@@ -191,6 +191,7 @@ export const ProductionPlansPage: React.FC = () => {
   const [clientOnlyFg, setClientOnlyFg] = useState(false);
   const [readinessFilter, setReadinessFilter] = useState<string>('ALL');
   const [dummyPoOnly, setDummyPoOnly] = useState(false);
+  const [dummyClientOnly, setDummyClientOnly] = useState(false);
   const [includeCompleted, setIncludeCompleted] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; msg: string } | null>(null);
@@ -199,6 +200,7 @@ export const ProductionPlansPage: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingPlan, setEditingPlan] = useState<ProductionPlan | null>(null);
   const [clientId, setClientId] = useState('');
+  const [isDummyClient, setIsDummyClient] = useState(false);
   const [productId, setProductId] = useState('');
   const [targetQty, setTargetQty] = useState('1000');
   const [plannedStartDate, setPlannedStartDate] = useState('');
@@ -222,6 +224,12 @@ export const ProductionPlansPage: React.FC = () => {
   const [replaceReason, setReplaceReason] = useState('');
   const [replaceErr, setReplaceErr] = useState<string | null>(null);
 
+  // Replace Client Modal
+  const [replaceClientPlan, setReplaceClientPlan] = useState<ProductionPlan | null>(null);
+  const [newClientId, setNewClientId] = useState('');
+  const [replaceClientReason, setReplaceClientReason] = useState('');
+  const [replaceClientErr, setReplaceClientErr] = useState<string | null>(null);
+
   // Progress Modal
   const [progressPlan, setProgressPlan] = useState<ProductionPlan | null>(null);
   const [progStage, setProgStage] = useState<OrderStage>('WEIGHING');
@@ -235,10 +243,11 @@ export const ProductionPlansPage: React.FC = () => {
     const p = new URLSearchParams();
     p.set('include_completed', String(includeCompleted));
     if (dummyPoOnly) p.set('dummy_po_only', 'true');
+    if (dummyClientOnly) p.set('dummy_client_only', 'true');
     if (appliedSearch.trim()) p.set('q', appliedSearch.trim());
     if (readinessFilter !== 'ALL') p.set('readiness', readinessFilter);
     return `/api/production-plans?${p.toString()}`;
-  }, [appliedSearch, readinessFilter, includeCompleted, dummyPoOnly]);
+  }, [appliedSearch, readinessFilter, includeCompleted, dummyPoOnly, dummyClientOnly]);
 
   const {
     data: plans = [],
@@ -253,8 +262,13 @@ export const ProductionPlansPage: React.FC = () => {
   const { data: clients = [] } = useQuery<Client[]>({
     queryKey: ['clients-active'],
     queryFn: () => apiFetch<Client[]>('/api/clients?active_only=true'),
-    enabled: modalOpen,
+    enabled: modalOpen || replaceClientPlan !== null,
   });
+
+  const realClients = useMemo(
+    () => clients.filter((c) => c.code !== 'DCLI-WAIT'),
+    [clients]
+  );
 
   const { data: products = [] } = useQuery<Product[]>({
     queryKey: ['products-active'],
@@ -348,7 +362,8 @@ export const ProductionPlansPage: React.FC = () => {
     const shortCount = plans.filter((p) => p.readiness_status === 'SHORT').length;
     const overCount = plans.filter((p) => p.over_received_qty > 0).length;
     const dummyCount = plans.filter((p) => p.is_dummy_po).length;
-    return { openCount, readyCount, shortCount, overCount, dummyCount };
+    const dummyClientCount = plans.filter((p) => Boolean(p.is_dummy_client)).length;
+    return { openCount, readyCount, shortCount, overCount, dummyCount, dummyClientCount };
   }, [plans]);
 
   const fetchNextDummyPo = async (pfx: 'DPO' | 'DSO') => {
@@ -411,6 +426,7 @@ export const ProductionPlansPage: React.FC = () => {
   const openCreateModal = () => {
     setEditingPlan(null);
     setClientId('');
+    setIsDummyClient(false);
     setProductId('');
     setTargetQty('1000');
     setPlannedStartDate('');
@@ -432,6 +448,7 @@ export const ProductionPlansPage: React.FC = () => {
   const openEditModal = (plan: ProductionPlan) => {
     setEditingPlan(plan);
     setClientId(String(plan.client_id));
+    setIsDummyClient(Boolean(plan.is_dummy_client));
     setProductId(String(plan.product_id));
     setTargetQty(String(plan.target_qty));
     setPlannedStartDate(plan.planned_start_date || '');
@@ -517,7 +534,9 @@ export const ProductionPlansPage: React.FC = () => {
       });
 
       if (!editingPlan) {
-        if (!clientId) throw new Error('กรุณาเลือกลูกค้า / แบรนด์');
+        if (!isDummyClient && !clientId) {
+          throw new Error('กรุณาเลือกลูกค้า / แบรนด์ หรือเลือกใช้ลูกค้า Dummy ชั่วคราว');
+        }
         if (!productId) throw new Error('กรุณาเลือกสินค้า FG');
         if (!isDummyPo && !poReference.trim()) {
           throw new Error('กรุณาระบุเลข PO / SO จาก ERP หรือเลือกใช้เลข Dummy ชั่วคราว');
@@ -526,7 +545,8 @@ export const ProductionPlansPage: React.FC = () => {
         return apiFetch<ProductionPlan>('/api/production-plans', {
           method: 'POST',
           body: JSON.stringify({
-            client_id: Number(clientId),
+            client_id: isDummyClient ? null : Number(clientId),
+            is_dummy_client: isDummyClient,
             product_id: Number(productId),
             po_reference: poReference.trim() || null,
             is_dummy_po: isDummyPo,
@@ -612,6 +632,44 @@ export const ProductionPlansPage: React.FC = () => {
     },
     onError: (err) => {
       setReplaceErr(err instanceof Error ? err.message : 'เปลี่ยนเลข PO/SO ไม่สำเร็จ');
+    },
+  });
+
+  const replaceClientMutation = useMutation({
+    mutationFn: async () => {
+      if (!replaceClientPlan) throw new Error('ไม่พบแผนผลิต');
+      if (!newClientId) throw new Error('กรุณาเลือกลูกค้า / แบรนด์จริง');
+      if (!replaceClientPlan.is_dummy_client && !replaceClientReason.trim()) {
+        throw new Error('กรุณาระบุเหตุผลในการเปลี่ยนลูกค้า/แบรนด์');
+      }
+      return apiFetch<ProductionPlan>(
+        `/api/production-plans/${replaceClientPlan.id}/replace-client`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            client_id: Number(newClientId),
+            reason: replaceClientReason.trim() || null,
+          }),
+        }
+      );
+    },
+    onSuccess: (updated) => {
+      setReplaceClientPlan(null);
+      setNewClientId('');
+      setReplaceClientReason('');
+      setReplaceClientErr(null);
+      setFeedback({
+        type: 'ok',
+        msg: `อัปเดตลูกค้าของ ${updated.order_no} เป็น ${updated.client_name} เรียบร้อยแล้ว`,
+      });
+      void qc.invalidateQueries({ queryKey: ['production-plans'] });
+      void qc.invalidateQueries({ queryKey: ['orders'] });
+      void qc.invalidateQueries({ queryKey: ['inbound-job-options'] });
+    },
+    onError: (err) => {
+      setReplaceClientErr(
+        err instanceof Error ? err.message : 'เปลี่ยนลูกค้า/แบรนด์ไม่สำเร็จ'
+      );
     },
   });
 
@@ -1059,6 +1117,17 @@ export const ProductionPlansPage: React.FC = () => {
           >
             รอเลข PO จริง ({formatNumber(kpis.dummyCount)})
           </button>
+          <button
+            type="button"
+            onClick={() => setDummyClientOnly((v) => !v)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors border tabular-nums ${
+              dummyClientOnly
+                ? 'bg-amber-500/20 text-amber-800 border-amber-500/50 dark:text-amber-200'
+                : 'bg-amber-500/5 text-amber-700 border-amber-500/25 hover:bg-amber-500/15 dark:text-amber-300'
+            }`}
+          >
+            รอลูกค้าจริง ({formatNumber(kpis.dummyClientCount)})
+          </button>
         </div>
 
         <form
@@ -1214,6 +1283,11 @@ export const ProductionPlansPage: React.FC = () => {
                             Dummy PO
                           </span>
                         )}
+                        {plan.is_dummy_client && (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                            Dummy ลูกค้า
+                          </span>
+                        )}
                         {plan.is_bom_fallback && (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-purple-500/15 text-purple-700 dark:text-purple-300">
                             อ้างอิง BOM
@@ -1265,6 +1339,21 @@ export const ProductionPlansPage: React.FC = () => {
 
                     {/* Quick Actions */}
                     <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {canUpdate && plan.is_dummy_client && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReplaceClientPlan(plan);
+                            setNewClientId('');
+                            setReplaceClientReason('');
+                            setReplaceClientErr(null);
+                          }}
+                          className="owui-btn-secondary text-[11px] py-1.5 px-2.5 text-amber-700 dark:text-amber-300 border-amber-500/40"
+                        >
+                          <Replace className="w-3.5 h-3.5" />
+                          <span>ระบุลูกค้าจริง</span>
+                        </button>
+                      )}
                       {canUpdate && plan.is_dummy_po && (
                         <button
                           type="button"
@@ -1605,14 +1694,38 @@ export const ProductionPlansPage: React.FC = () => {
           {/* Step 1: FG Plan Info */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
-              <label className="block text-[11px] text-neutral-500 mb-1">
-                ลูกค้า / แบรนด์ *
-              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <label className="text-[11px] text-neutral-500">
+                  ลูกค้า / แบรนด์ *
+                </label>
+                {!editingPlan && (
+                  <label className="inline-flex items-center gap-1.5 text-[10px] text-amber-700 dark:text-amber-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={isDummyClient}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setIsDummyClient(checked);
+                        if (checked) {
+                          setClientId('');
+                          setClientOnlyFg(false);
+                        }
+                      }}
+                      className="rounded"
+                    />
+                    <span>ใช้ลูกค้า Dummy ชั่วคราว</span>
+                  </label>
+                )}
+              </div>
               <SearchableSelect
-                disabled={Boolean(editingPlan)}
-                items={clients}
-                value={clientId}
-                placeholder="พิมพ์รหัส / ชื่อลูกค้า..."
+                disabled={Boolean(editingPlan) || isDummyClient}
+                items={realClients}
+                value={isDummyClient ? '' : clientId}
+                placeholder={
+                  isDummyClient
+                    ? 'DCLI-WAIT · รอลูกค้า / แบรนด์ (Dummy)'
+                    : 'พิมพ์รหัส / ชื่อลูกค้า...'
+                }
                 getKey={(c) => String(c.id)}
                 getDisplayLabel={(c) => `${c.code} · ${c.name}`}
                 getSearchFields={(c) => [c.code, c.name, c.contact_name, c.channels]}
@@ -1692,7 +1805,7 @@ export const ProductionPlansPage: React.FC = () => {
                   }
                   onChange={(key, item) => {
                     setProductId(key);
-                    if (!editingPlan && item && !clientId && item.client_id) {
+                    if (!editingPlan && !isDummyClient && item && !clientId && item.client_id) {
                       setClientId(String(item.client_id));
                     }
                   }}
@@ -2009,6 +2122,89 @@ export const ProductionPlansPage: React.FC = () => {
               value={replaceReason}
               onChange={(e) => setReplaceReason(e.target.value)}
               placeholder="เช่น ERP ออกเลขเรียบร้อยแล้ว..."
+              className="owui-input text-xs"
+            />
+          </div>
+        </div>
+      </Modal>
+
+      {/* Replace Dummy Client Modal */}
+      <Modal
+        open={replaceClientPlan !== null}
+        onClose={() => setReplaceClientPlan(null)}
+        title={
+          replaceClientPlan?.is_dummy_client
+            ? `ระบุลูกค้าจริง · ${replaceClientPlan?.order_no}`
+            : `เปลี่ยนลูกค้า / แบรนด์ · ${replaceClientPlan?.order_no}`
+        }
+        subtitle="ระบบจะบันทึก Timeline และ Audit Log การเปลี่ยนลูกค้าอัตโนมัติ"
+        maxWidth="max-w-md"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setReplaceClientPlan(null)}
+              className="owui-btn-secondary text-xs"
+            >
+              ยกเลิก
+            </button>
+            <button
+              type="button"
+              disabled={replaceClientMutation.isPending}
+              onClick={() => replaceClientMutation.mutate()}
+              className="owui-btn-primary text-xs px-5"
+            >
+              {replaceClientMutation.isPending && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              )}
+              <span>บันทึกลูกค้า</span>
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-3">
+          {replaceClientErr && (
+            <div className="flex items-center gap-2 rounded-xl bg-red-500/10 border border-red-500/25 px-3 py-2 text-xs text-red-600 dark:text-red-400">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{replaceClientErr}</span>
+            </div>
+          )}
+          <div className="rounded-xl bg-neutral-50 dark:bg-[#171717] border border-neutral-200/70 dark:border-white/[0.07] px-3 py-2 text-xs">
+            ลูกค้าปัจจุบัน:{' '}
+            <span className="font-medium">{replaceClientPlan?.client_name || '-'}</span>
+          </div>
+          <div>
+            <label className="block text-[11px] text-neutral-500 mb-1">
+              ลูกค้า / แบรนด์จริง *
+            </label>
+            <SearchableSelect
+              items={realClients}
+              value={newClientId}
+              placeholder="พิมพ์รหัส / ชื่อลูกค้า..."
+              getKey={(c) => String(c.id)}
+              getDisplayLabel={(c) => `${c.code} · ${c.name}`}
+              getSearchFields={(c) => [c.code, c.name, c.contact_name, c.channels]}
+              getExactKeys={(c) => [c.code, c.name]}
+              onChange={(key) => setNewClientId(key)}
+              renderOption={(c) => (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium truncate">{c.name}</span>
+                  <span className="font-mono text-[10px] text-neutral-500 shrink-0">
+                    {c.code}
+                  </span>
+                </div>
+              )}
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-neutral-500 mb-1">
+              เหตุผล{replaceClientPlan && !replaceClientPlan.is_dummy_client ? ' * (บังคับสำหรับ Admin)' : ' (ไม่บังคับ)'}
+            </label>
+            <input
+              type="text"
+              value={replaceClientReason}
+              onChange={(e) => setReplaceClientReason(e.target.value)}
+              placeholder="เช่น ฝ่ายขายแจ้งชื่อแบรนด์จริงแล้ว..."
               className="owui-input text-xs"
             />
           </div>
